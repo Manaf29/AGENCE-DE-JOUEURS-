@@ -1,0 +1,12 @@
+{
+  "name": "Mandat : Sports Agency Empire",
+  "short_name": "Mandat",
+  "description": "Jeu de gestion d'agence sportive multisport. Vous n'êtes pas agent, vous êtes le big boss.",
+  "lang": "fr",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e1626",
+  "theme_color": "#0e1626",
+  "icons": [{ "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
