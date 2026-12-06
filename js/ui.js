@@ -15,11 +15,16 @@ const app = () => document.getElementById('app');
 const KEY = (n) => `bigboss_save_${n}`;
 function save() {
   if (!S) return;
-  try { localStorage.setItem(KEY(slot), JSON.stringify(S, (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : k === 'weekLog' ? undefined : v))); localStorage.setItem('bigboss_last', String(slot)); }
+  try { store.set(KEY(slot), JSON.stringify(S, (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : k === 'weekLog' ? undefined : v))); store.set('bigboss_last', String(slot)); }
   catch (e) { toast('⚠️ Sauvegarde impossible : stockage du navigateur plein.'); }
 }
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { localStorage.setItem(k, v); },
+  del(k) { try { localStorage.removeItem(k); } catch { /* stockage indisponible */ } },
+};
 function loadSlot(n) {
-  const raw = localStorage.getItem(KEY(n));
+  const raw = store.get(KEY(n));
   if (!raw) return null;
   try { return JSON.parse(raw); } catch { return null; }
 }
@@ -562,7 +567,7 @@ const VIEWS = {
       <label class="f">Thème</label><select data-in="theme"><option value="dark" ${S.settings.theme === 'dark' ? 'selected' : ''}>Sombre</option><option value="light" ${S.settings.theme === 'light' ? 'selected' : ''}>Clair</option></select>
       <label class="f">Monnaie</label><select data-in="currency">${Object.entries(CURRENCIES).map(([k, c]) => `<option value="${k}" ${S.settings.currency === k ? 'selected' : ''}>${c.name} (${c.symbol})</option>`).join('')}</select>
     </div>` + sec('Sauvegarde') + `<div class="card"><div class="small muted">Sauvegarde automatique chaque semaine (emplacement ${slot}).</div>
-      <div class="btns">${btn('💾 Sauvegarder', 'saveNow', '', 'primary')}${btn('📤 Exporter', 'export')}${btn('📥 Importer', 'import')}</div>
+      <div class="btns">${btn('💾 Sauvegarder', 'saveNow', '', 'primary')}${btn('📤 Exporter', 'export')}${btn('📋 Copier', 'copySave')}${btn('📥 Importer', 'import')}</div>
       <div class="btns">${btn('Menu principal', 'quit', '', 'ghost')}${btn('Supprimer la partie', 'askDelete', '', 'danger')}</div></div>
       <div class="small muted" style="margin:10px 4px">Mandat : Sports Agency Empire · Phase 1 (socle). Joueurs, clubs et agences fictifs. Règles de commission inspirées des règlements FIFA (2023) et du syndicat des joueurs NBA.</div>`;
   },
@@ -618,7 +623,7 @@ const A = {
 
   // Titre & setup
   newGame() {
-    const free = [1, 2, 3].find((n) => !localStorage.getItem(KEY(n)));
+    const free = [1, 2, 3].find((n) => !store.get(KEY(n)));
     slot = free || 1;
     if (!free) { confirmSheet('Emplacements pleins', 'La partie de l\'emplacement 1 sera écrasée.', 'newGameForce', '', 'Écraser', 'danger'); return; }
     A.newGameForce();
@@ -644,8 +649,12 @@ const A = {
   },
   quit() { save(); S = null; setup = null; render(); },
   askDelete() { confirmSheet('Supprimer la partie ?', 'Cette action est définitive.', 'doDelete', '', 'Supprimer', 'danger'); },
-  doDelete() { closeSheet(); localStorage.removeItem(KEY(slot)); S = null; render(); },
+  doDelete() { closeSheet(); store.del(KEY(slot)); S = null; render(); },
   saveNow() { save(); toast('Partie sauvegardée.'); },
+  async copySave() {
+    try { await navigator.clipboard.writeText(JSON.stringify(S)); toast('Sauvegarde copiée dans le presse-papiers.'); }
+    catch { toast('Copie refusée par le navigateur.'); }
+  },
   export() {
     const blob = new Blob([JSON.stringify(S)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${S.agency.name.replace(/\W+/g, '_')}_S${S.week}.json`; a.click();
@@ -777,7 +786,7 @@ export function init() {
   };
   document.addEventListener('input', onInput);
   document.addEventListener('change', (e) => { const el = e.target.closest('[data-in]'); if (el && (el.tagName === 'SELECT' || el.dataset.in.startsWith('rate:') || el.dataset.in === 'bossSalary')) onInput(e); });
-  const last = Number(localStorage.getItem('bigboss_last'));
+  const last = Number(store.get('bigboss_last'));
   if (last && loadSlot(last)) slot = last;
   render();
 }
