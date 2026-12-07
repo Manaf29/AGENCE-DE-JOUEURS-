@@ -182,10 +182,30 @@ export function genStaff(S, role, quality = 9, opts = {}) {
   s.lic = opts.lic || (role === 'agent' || role === 'scout' || role === 'director' ? [opts.sport || pick(['foot', 'bask'])] : []);
   if (role === 'agent' && q >= 12 && chance(0.25)) s.lic = ['foot', 'bask'];
   const skill = (s.a.neg + s.a.net + s.a.det + s.a.rig + s.a.rel) / 5;
-  s.sal = Math.round(ROLES[role].baseSalary * city.salary * (0.55 + skill / 11) / 50) * 50; // salaire mensuel
+  s.sal = staffSalary(s, city); // salaire mensuel fixe
   s.share = role === 'agent' ? clamp(Math.round((0.25 + skill / 60 + (s.a.amb - 10) / 100) * 100) / 100, 0.2, 0.55) : 0;
   s.sport = s.lic[0] || null;
   return s;
+}
+
+// Salaire fixe mensuel selon le rôle, le niveau (junior / confirmé / senior) et la compétence.
+// Agents : 2 000-2 500 pour un débutant peu connu, 2 700-3 600 pour un confirmé, 3 800-5 000 pour une pointure,
+// plus leur part des commissions. Le coût de la vie de la ville joue un peu, sans descendre sous le plancher.
+const SAL_RANGE = {
+  agent: { junior: [2000, 2500], 'confirmé': [2700, 3600], senior: [3800, 5000] },
+  scout: { junior: [1900, 2300], 'confirmé': [2400, 3000], senior: [3100, 3800] },
+  analyst: { junior: [2200, 2600], 'confirmé': [2700, 3400], senior: [3500, 4300] },
+  secretary: { junior: [1700, 1900], 'confirmé': [1900, 2200], senior: [2200, 2500] },
+  director: { junior: [4500, 5500], 'confirmé': [5500, 7000], senior: [7000, 9000] },
+};
+const SKILL_SPAN = { junior: [5, 10], 'confirmé': [8, 14], senior: [12, 18] };
+export function staffSalary(s, city) {
+  const R = SAL_RANGE[s.role] || SAL_RANGE.scout;
+  const [lo, hi] = R[s.level] || R['confirmé'];
+  const [a, b] = SKILL_SPAN[s.level] || SKILL_SPAN['confirmé'];
+  const t = clamp((staffSkill(s) - a) / (b - a), 0, 1);
+  const cm = 1 + ((city?.salary ?? 1) - 1) * 0.4;
+  return Math.round(Math.max(R.junior[0], (lo + (hi - lo) * t) * cm * rand(0.97, 1.03)) / 50) * 50;
 }
 
 export function staffSkill(s) {

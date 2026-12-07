@@ -26,17 +26,20 @@ Les parties sont sauvegardées automatiquement dans le navigateur (3 emplacement
 |---|---|
 | Création d'agence | Nom, slogan, logo, couleur, 9 villes de siège (Lomé, Abidjan, Dakar, Lagos, Paris, Londres, Madrid, New York, Los Angeles) avec loyers, salaires, impôts et marchés proches, 3 niveaux de capital |
 | Monde | Vrais championnats et clubs : Premier League, LaLiga, Serie A, Bundesliga, Ligue 1, Liga Portugal, Saudi Pro League, MLS, Ligue 2, grands clubs africains ; NBA (30 franchises), EuroLeague, Betclic Élite, BAL. 210 clubs, ~1 300 vrais joueurs (effectifs de référence 2025-26) complétés par des joueurs générés, 50 agences rivales fictives |
-| Staff | Agents, recruteurs, analystes, secrétaires, directeurs de division ; 7 attributs ; moral ; contrats (salaire fixe + part des commissions, clause de non-sollicitation) ; licences par sport ; petites annonces, chasseur de têtes, entretiens |
+| Staff | Agents, recruteurs, analystes, secrétaires, directeurs de division ; 7 attributs ; moral ; contrats (salaire fixe + part des commissions, clause de non-sollicitation) ; fixe des agents : 2 000-2 500 (débutant), 2 700-3 600 (confirmé), 3 800-5 000 (pointure), selon la ville ; licences par sport ; petites annonces, chasseur de têtes, entretiens |
 | Circuit de signature | Détection → rapport (précision selon le recruteur et les analystes) → approbation du big boss → démarchage (chance affichée) → mandat |
 | Délégation | Seuils d'autorisation réglables : démarchages, transferts, prolongations, sponsors |
 | Économie | Commissions sur salaires (tranches mensuelles), sur transferts (immédiates), sur sponsoring ; part des agents ; loyers, salaires, déplacements, impôts ; compte de résultat mensuel ; paiements toujours à l'heure |
-| Clients | Fiche complète, stats de la saison, satisfaction, objectifs personnels, blessures, sponsors, mise sur le marché, changement d'agent |
-| Marché | Mercato d'été et d'hiver (football), agence libre en juillet et draft en juin (basket), prolongations, joueurs libres, transferts IA |
+| Clients | Fiche complète, historique saison par saison et club par club, sélections nationales, palmarès, stats de la saison, satisfaction, objectifs personnels, blessures, sponsors, mise sur le marché, changement d'agent |
+| Marché | Mercato d'été et d'hiver (football), agence libre en juillet et draft en juin (basket), prolongations, joueurs libres, transferts IA ; un joueur transféré doit finir la saison dans son nouveau club ; proposer un client à un club |
+| Négociation | « Faire négocier » (l'agent référent négocie seul) ou « Négocier moi-même » : contre-propositions tour par tour sur l'indemnité, le salaire ou le montant du sponsor, jusqu'à l'accord ou la rupture |
+| Saison | Calendrier par sport (mercatos, championnats, trêves internationales, Ligue des champions, playoffs NBA, draft, congés) ; classements des championnats ; champions, Ligue des champions, titre NBA, EuroLeague… ; convocations en sélection |
+| Onglet Monde | Calendrier, tous les championnats et leurs classements, fiche de chaque club (effectif, relation, déjeuner, visite d'un agent, proposer un client), palmarès |
 | Locaux | 5 niveaux (capacité, loyer selon la ville, prestige) |
 | Événements | Scandales, blessures, débauchages, demandes d'augmentation, conflits entre agents, fuites dans la presse, enquêtes de fédération, offre de rachat, démissions |
 | Classements | Mondial (CA), valeur sous gestion, nombre de clients, stars, par sport, agent de l'année ; palmarès officiel fin décembre |
 | Vie perso | Salaire de PDG, patrimoine séparé, achats (image), vacances (énergie), points d'action hebdomadaires |
-| Interface | 5 onglets au pouce, bouton « Continuer », résumé de la semaine, mode sombre / clair, euro / dollar / franc CFA |
+| Interface | 6 onglets au pouce, sauvegardes compressées, bouton « Continuer », résumé de la semaine, mode sombre / clair, euro / dollar / franc CFA |
 
 ## Améliorations apportées au cahier des charges (après recherche)
 
@@ -70,6 +73,8 @@ js/data.js            données de référence (villes, ligues, règles, noms)
 js/util.js            hasard, calendrier, formatage de la monnaie
 js/world.js           génération du monde, des joueurs, du staff
 js/engine.js          simulation hebdomadaire et règles du jeu
+js/season.js          calendrier, championnats, coupes, sélections, historique
+js/realdata.js        vrais championnats, clubs et joueurs
 js/ui.js              écrans, navigation, actions
 sw.js, manifest       mode hors ligne / installation
 ```

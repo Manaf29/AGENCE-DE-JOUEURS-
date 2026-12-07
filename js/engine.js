@@ -1,7 +1,8 @@
 // Moteur de simulation hebdomadaire : matchs, détection, démarchage, marché, finances, événements.
-import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS } from './data.js';
-import { rand, randi, pick, chance, clamp, gauss, weightedPick, shuffle, sum, weekOfYear, monthKey, money, pct, fmtMonthKey, fmtDate } from './util.js';
-import { leagueById, marketValue, expectedSalary, genStaff, staffSkill, nextId, genYouth, genCollegeProspect } from './world.js';
+import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS, NAT_LABEL } from './data.js';
+import { rand, randi, pick, chance, clamp, gauss, weightedPick, shuffle, sum, weekOfYear, seasonOf, monthKey, money, pct, fmtMonthKey, fmtDate } from './util.js';
+import { leagueById, marketValue, expectedSalary, genStaff, staffSkill, staffSalary, nextId, genYouth, genCollegeProspect } from './world.js';
+import * as SE from './season.js';
 
 // ---------- Accès rapides ----------
 export const city = (S) => CITIES.find((c) => c.id === S.agency.city);
@@ -27,18 +28,27 @@ export function salaryCommissionRate(S, p) {
   return Math.min(pctSet, COMMISSION_RULES.bask.salaryCap);
 }
 
-export function isWindowOpen(S, sport, w = S.week) {
-  const wy = weekOfYear(w);
-  if (sport === 'foot') return wy <= 8 || (wy >= 26 && wy <= 30);
-  return wy <= 8; // agence libre basket : juillet-août
+export function isWindowOpen(S, sport, w = S.week) { return SE.isWindowOpen(sport, w); }
+export const inSeason = (lgId, w) => SE.isLeagueWeek(lgId, w);
+// Un joueur qui vient de changer de club doit y finir la saison avant de repartir.
+export const transferLocked = (S, p) => !!p.club && p.joined != null && seasonOf(p.joined) === seasonOf(S.week);
+export const unlockLabel = (S, p) => fmtDate((seasonOf(S.week) - 2026 + 1) * 52);
+
+// Mise à niveau des anciennes sauvegardes et initialisation des nouveaux systèmes
+export function migrate(S) {
+  if ((S.v || 1) < 2) {
+    const c = city(S);
+    for (const s of Object.values(S.staff)) s.sal = staffSalary(s, c);
+    for (const s of S.market || []) s.sal = staffSalary(s, c);
+    for (const p of Object.values(S.players)) { p.hist = p.hist || []; delete p.last; }
+    S.v = 2;
+  }
+  if (!S.tables) SE.resetTables(S);
+  S.offers = S.offers || [];
+  S.cups = S.cups || {};
+  S.honours = S.honours || [];
+  return S;
 }
-export const inSeason = (lgId, w) => {
-  const wy = weekOfYear(w);
-  const lg = leagueById[lgId];
-  if (lg.sport === 'foot') return wy >= 6 && wy <= 44 && wy !== 25;
-  if (lgId === 'LPA') return wy >= 15 && wy <= 42;
-  return wy >= 12 && wy <= 44;
-};
 
 // ---------- Journal ----------
 export function addNews(S, text, type = 'info', ref = null) {
@@ -143,12 +153,94 @@ export function releaseClient(S, p, reason = '', toRival = null) {
   addNews(S, `👋 ${p.n} quitte l'agence${toRival ? ` pour ${S.rivals[toRival].name}` : ''}. ${reason}`, 'bad', p.id);
 }
 
-// Négociation par un agent (ou le big boss) : renvoie {ok, mult, walked}
-function negotiate(S, agent, boss = false) {
-  const skill = agent ? agent.a.neg : 10;
-  const p = clamp(0.5 + (skill - 10) / 22 + (boss ? 0.15 + S.boss.image / 400 : 0), 0.2, 0.92);
-  if (chance(p)) return { ok: true, mult: 1 + rand(0.05, 0.1 + skill / 120 + (boss ? 0.05 : 0)) };
-  return { ok: false, walked: chance(0.5) };
+// ---------- Négociations ----------
+// Le club (ou la marque) a une limite cachée. On peut la chercher en plusieurs allers-retours ;
+// trop demander ou trop insister fait claquer la porte.
+const NEGO_KEYS = { transfer: ['fee', 'sal'], contract: ['sal'], renewal: ['sal'], sponsor: ['amt'] };
+const negoRound = (k, v) => (k === 'fee' ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
+export const negoParty = (S, a) => (a.type === 'sponsor' ? a.data.brand : S.clubs[a.data.buyer || a.data.club || S.players[a.data.pid]?.club]?.name || 'Le club');
+export function negoText(a, o) {
+  if (a.type === 'transfer') return `${money(o.fee)} d'indemnité · ${money(o.sal)}/an`;
+  if (a.type === 'sponsor') return `${money(o.amt)}/an`;
+  return `${money(o.sal)}/an`;
+}
+function negoLimits(S, a) {
+  const d = a.data; const p = S.players[d.pid];
+  const c = S.clubs[d.buyer || d.club || p?.club];
+  const bonus = (c?.rel || 0) / 400 + S.boss.image / 500 + (p && p.form > 3 ? 0.04 : 0) + (p && a.type !== 'sponsor' && c ? Math.max(0, p.ab - avgSquad(S, c.id)) / 100 : 0);
+  const room = () => 1 + rand(0.06, 0.3) + bonus;
+  const lim = {};
+  if (a.type === 'transfer') {
+    lim.fee = negoRound('fee', Math.max(d.fee * room(), Math.min(p.val * rand(0.95, 1.25), d.fee * 1.7)));
+    lim.sal = negoRound('sal', d.sal * room());
+  } else if (a.type === 'sponsor') lim.amt = negoRound('amt', d.amt * (room() + 0.1));
+  else lim.sal = negoRound('sal', d.sal * room());
+  return lim;
+}
+function negoClose(S, a, vals, msg) {
+  Object.assign(a.data, vals);
+  const r = HANDLERS[a.type](S, a, 'accept') || {};
+  S.approvals = S.approvals.filter((x) => x !== a);
+  return { done: true, msg: `${msg} ${r.msg || ''}`.trim() };
+}
+function negoWalk(S, a) {
+  const p = S.players[a.data.pid];
+  S.approvals = S.approvals.filter((x) => x !== a);
+  const party = negoParty(S, a);
+  if (!p) return;
+  if (a.type === 'transfer' && playerWantsMove(S, p, S.clubs[a.data.buyer], a.data.sal) > 0.5) p.sat = clamp(p.sat - 10, 0, 100);
+  if (a.type === 'renewal') p.noRenew = true;
+  addNews(S, `❌ ${party} met fin aux discussions pour ${p.n}${a.type === 'renewal' ? ' : pas de prolongation, il partira libre en fin de contrat' : ''}.`, 'bad', p.id);
+}
+// « Faire négocier » : l'agent référent négocie seul, selon son talent.
+function agentNego(S, a, boss = false) {
+  const p = S.players[a.data.pid];
+  const ag = p?.mand ? S.staff[p.mand.agent] : null;
+  const skill = (ag ? ag.a.neg : 8) + (boss ? 4 + S.boss.image / 10 : 0);
+  const lim = negoLimits(S, a);
+  const party = negoParty(S, a);
+  if (chance(clamp(0.16 - skill / 150, 0.02, 0.15))) { negoWalk(S, a); return { msg: `${ag?.n || 'Votre agent'} a trop tiré sur la corde : ${party} se retire.` }; }
+  const share = clamp(0.15 + skill / 20 * 0.65 + gauss() * 0.1, 0.05, 0.95);
+  const vals = {};
+  for (const k of NEGO_KEYS[a.type]) vals[k] = negoRound(k, a.data[k] + (lim[k] - a.data[k]) * share);
+  const before = negoText(a, a.data);
+  if (p && a.type !== 'sponsor') p.sat = clamp(p.sat + 4, 0, 100);
+  return negoClose(S, a, vals, `${ag?.n || 'Votre agent'} obtient ${negoText(a, vals)} (offre initiale : ${before}).`);
+}
+// Négociation menée par le big boss, tour par tour
+export function negoStart(S, aid) {
+  const a = S.approvals.find((x) => x.id === aid);
+  if (!a || !NEGO_KEYS[a.type]) return { msg: 'Dossier introuvable.' };
+  if (a.neg) return { ok: true };
+  if (S.boss.vacation > 0) return { msg: 'Vous êtes en vacances.' };
+  if (!spendAP(S)) return { msg: 'Pas assez de points d\'action.' };
+  const cur = Object.fromEntries(NEGO_KEYS[a.type].map((k) => [k, a.data[k]]));
+  a.neg = { cur, lim: negoLimits(S, a), round: 0, pat: randi(2, 4), last: false, log: [`${negoParty(S, a)} propose : ${negoText(a, cur)}.`] };
+  return { ok: true };
+}
+export function negoPropose(S, aid, ask) {
+  const a = S.approvals.find((x) => x.id === aid);
+  const N = a?.neg;
+  if (!N) return { msg: 'Négociation introuvable.', done: true };
+  const keys = Object.keys(N.cur);
+  for (const k of keys) ask[k] = negoRound(k, Math.max(Number(ask[k]) || 0, N.cur[k]));
+  N.log.push(`Vous demandez : ${negoText(a, ask)}.`);
+  const party = negoParty(S, a);
+  if (keys.every((k) => ask[k] <= N.lim[k])) return negoClose(S, a, ask, `✅ ${party} accepte vos conditions : ${negoText(a, ask)}.`);
+  const excess = Math.max(...keys.map((k) => ask[k] / N.lim[k] - 1));
+  const walkP = 0.04 + Math.max(0, excess) * 1.1 + N.round * 0.06 + (N.last ? 0.55 : 0);
+  if (chance(walkP)) { negoWalk(S, a); return { done: true, msg: `❌ ${party} trouve vos exigences excessives et quitte la table.` }; }
+  const nc = {};
+  for (const k of keys) nc[k] = ask[k] <= N.lim[k] ? ask[k] : negoRound(k, N.cur[k] + (N.lim[k] - N.cur[k]) * rand(0.45, 0.8));
+  N.cur = nc; N.round++;
+  if (N.round >= N.pat) N.last = true;
+  N.log.push(`${N.last ? '⚠️ Dernière offre' : 'Contre-proposition'} de ${party} : ${negoText(a, nc)}.`);
+  return { msg: N.last ? `${party} fait sa dernière offre.` : `${party} fait une contre-proposition.` };
+}
+export function negoAccept(S, aid) {
+  const a = S.approvals.find((x) => x.id === aid);
+  if (!a) return { msg: 'Dossier introuvable.', done: true };
+  return negoClose(S, a, a.neg ? a.neg.cur : {}, `Accord conclu : ${negoText(a, a.neg ? a.neg.cur : a.data)}.`);
 }
 
 export function resolveApproval(S, id, opt) {
@@ -181,6 +273,8 @@ function avgSquad(S, clubId) {
 function doTransfer(S, p, buyerId, fee, sal, years) {
   const from = clubOf(S, p);
   const to = S.clubs[buyerId];
+  if (p.club && (p.st?.m || p.capsS)) SE.closeStint(S, p, seasonOf(S.week));
+  p.joined = S.week;
   p.club = buyerId; p.sal = Math.round(sal / 1000) * 1000; p.cEnd = S.week + years * 52; p.wantsMove = false; p.college = false;
   p.val = marketValue(p, S);
   if (p.ag === 'P') {
@@ -215,17 +309,7 @@ const HANDLERS = {
       doTransfer(S, p, buyer, fee, sal, years);
       return { msg: `Transfert validé. ${p.n} rejoint ${S.clubs[buyer].name}.` };
     }
-    if (opt === 'nego' || opt === 'boss') {
-      const r = negotiate(S, S.staff[p.mand.agent], opt === 'boss');
-      if (r.ok) {
-        doTransfer(S, p, buyer, Math.round(fee * r.mult), Math.round(sal * (1 + (r.mult - 1) * 1.3)), years);
-        if (wants > 0) p.sat = clamp(p.sat + 12, 0, 100);
-        return { msg: `Négociation réussie : +${Math.round((r.mult - 1) * 100)} % sur l'indemnité.` };
-      }
-      if (r.walked) { if (wants > 0.5) p.sat = clamp(p.sat - 10, 0, 100); addNews(S, `❌ ${S.clubs[buyer].name} se retire du dossier ${p.n}.`, 'bad', pid); return { msg: 'Le club acheteur a claqué la porte.' }; }
-      doTransfer(S, p, buyer, fee, sal, years);
-      return { msg: 'Le club n\'a rien lâché, le transfert se fait aux conditions initiales.' };
-    }
+    if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
     if (wants > 0.5) { p.sat = clamp(p.sat - 15, 0, 100); addNews(S, `😠 ${p.n} est furieux que son transfert vers ${S.clubs[buyer].name} ait été refusé.`, 'bad', pid); }
     return { msg: 'Offre refusée.' };
   },
@@ -234,12 +318,7 @@ const HANDLERS = {
     const p = S.players[pid];
     if (!p || p.ag !== 'P') return {};
     if (opt === 'accept') { doTransfer(S, p, club, 0, sal, years); p.sat = clamp(p.sat + 8, 0, 100); return { msg: `${p.n} signe à ${S.clubs[club].name}.` }; }
-    if (opt === 'nego' || opt === 'boss') {
-      const r = negotiate(S, S.staff[p.mand.agent], opt === 'boss');
-      if (r.ok) { doTransfer(S, p, club, 0, Math.round(sal * r.mult), years); p.sat = clamp(p.sat + 12, 0, 100); return { msg: `Salaire amélioré de ${Math.round((r.mult - 1) * 100)} %.` }; }
-      if (r.walked) return { msg: `${S.clubs[club].name} a trouvé un autre joueur.` };
-      doTransfer(S, p, club, 0, sal, years); return { msg: 'Pas de marge : contrat signé aux conditions initiales.' };
-    }
+    if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
     return { msg: 'Proposition déclinée.' };
   },
   renewal(S, a, opt) {
@@ -252,12 +331,7 @@ const HANDLERS = {
       addNews(S, `📝 ${p.n} prolonge avec ${clubOf(S, p).name} jusqu'en ${2026 + Math.floor(p.cEnd / 52) + 1} (${money(p.sal)}/an).`, 'good', pid);
     };
     if (opt === 'accept') { done(sal); return { msg: 'Prolongation signée.' }; }
-    if (opt === 'nego' || opt === 'boss') {
-      const r = negotiate(S, S.staff[p.mand.agent], opt === 'boss');
-      if (r.ok) { done(sal * r.mult); return { msg: `Prolongation signée avec +${Math.round((r.mult - 1) * 100)} % de salaire.` }; }
-      if (r.walked) { p.noRenew = true; addNews(S, `⚠️ ${clubOf(S, p).name} retire son offre de prolongation pour ${p.n}.`, 'bad', pid); return { msg: 'Le club a retiré son offre. Le joueur partira libre en fin de contrat.' }; }
-      done(sal); return { msg: 'Le club n\'a pas bougé : prolongation aux conditions initiales.' };
-    }
+    if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
     p.noRenew = true;
     return { msg: 'Prolongation refusée. Le joueur sera libre en fin de contrat.' };
   },
@@ -309,10 +383,7 @@ const HANDLERS = {
     const p = S.players[a.data.pid];
     if (!p || p.ag !== 'P') return {};
     if (opt === 'accept') { addSponsor(S, p, a.data); return { msg: 'Contrat de sponsoring signé.' }; }
-    if (opt === 'nego') {
-      if (chance(0.55 + (S.staff[p.mand.agent]?.a.neg || 10) / 60)) { a.data.amt = Math.round(a.data.amt * rand(1.1, 1.3) / 1000) * 1000; addSponsor(S, p, a.data); return { msg: `Montant relevé à ${money(a.data.amt)}/an.` }; }
-      return { msg: `${a.data.brand} a préféré un autre athlète.` };
-    }
+    if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
     return { msg: 'Offre déclinée.' };
   },
   scandal(S, a, opt) {
@@ -516,8 +587,13 @@ export function advanceWeek(S) {
   const wy = weekOfYear(w);
 
   if (wy === 0) newSeason(S);
+  calendarNews(S, wy);
 
+  const str = SE.clubStrengths(S);
   simulateMatches(S);
+  SE.playLeagueWeek(S, str);
+  seasonEvents(S, str);
+  for (const sp of ['foot', 'bask']) if (SE.isIntlWeek(sp, w)) intlWeek(S, sp);
   progressTraining(S);
   runScouting(S);
   runPitches(S);
@@ -557,7 +633,7 @@ function newSeason(S) {
   // Vieillissement, retraites, nouveaux jeunes, archivage des stats
   for (const p of Object.values(S.players)) {
     p.age++;
-    p.last = { ...p.st };
+    SE.closeStint(S, p, seasonOf(S.week) - 1);
     p.st = { m: 0, g: 0, a: 0, r: 0, pts: 0 };
     const retireAge = p.sp === 'foot' ? 34 : 35;
     if (p.age >= retireAge && chance((p.age - retireAge + 1) * 0.3 + (p.ab < 55 ? 0.2 : 0))) {
@@ -587,7 +663,59 @@ function newSeason(S) {
   // Nouveaux jeunes sans club (vivier)
   for (let i = 0; i < 20; i++) { const lg = pick(['AFR', 'FRA2', 'AFR', 'BAFR', 'POR']); const p = genYouth(S, lg, null); p.club = null; p.sal = 0; }
   for (const s of staffList(S)) { s.perfYear = 0; }
-  addNews(S, `📅 Nouvelle saison ${2026 + Math.floor(S.week / 52)}-${String(2027 + Math.floor(S.week / 52)).slice(2)} ! Le marché des transferts est ouvert.`, 'info');
+  SE.resetTables(S);
+  S.offers = [];
+  addNews(S, `📅 Nouvelle saison ${2026 + Math.floor(S.week / 52)}-${String(2027 + Math.floor(S.week / 52)).slice(2)} !`, 'info');
+}
+
+// Annonces du calendrier (ouvertures et fermetures) pour les sports de l'agence
+function calendarNews(S, wy) {
+  for (const sp of S.agency.divisions) {
+    for (const e of SE.CALENDAR[sp]) {
+      if (!['mercato', 'intl', 'draft'].includes(e.type) && !(e.type === 'season' && e.from === wy)) continue;
+      const d = SE.eventDates(S, e);
+      if (e.from === wy) addNews(S, `📅 ${e.ic} ${e.type === 'mercato' ? 'Ouverture' : 'Début'} : ${e.name}${e.to > e.from ? ` (jusqu'au ${SE.dayLabel(d.to, e.type === 'mercato' ? 1 : 6)})` : ''}.`, 'info');
+      else if (e.type === 'mercato' && e.to + 1 === wy) addNews(S, `📅 Fermeture : ${e.name}.`, 'info');
+      else if (e.type === 'mercato' && e.to - 1 === wy && e.to > e.from) addNews(S, `⏳ ${e.name} : dernière semaine la semaine prochaine.`, 'info');
+    }
+  }
+}
+
+// Titres, coupes et playoffs
+function seasonEvents(S, str) {
+  const evs = [...SE.crownChampions(S), ...SE.runCups(S, str)];
+  for (const ev of evs) {
+    const sport = ev.cup ? ev.cup.sport : leagueById[ev.lgId].sport;
+    if (ev.winner) {
+      const label = ev.cup ? ev.cup.title : leagueById[ev.lgId].name;
+      const season = `${seasonOf(S.week)}-${String(seasonOf(S.week) + 1).slice(2)}`;
+      for (const p of Object.values(S.players)) {
+        if (p.club !== ev.winner) continue;
+        (p.titles = p.titles || []).push(`${label} ${season}`);
+        if (p.ag === 'P') {
+          p.sat = clamp(p.sat + 6, 0, 100); p.form = clamp(p.form + 2, -10, 10);
+          addNews(S, `🥇 Votre client ${p.n} remporte ${label} avec ${S.clubs[ev.winner].name} !`, 'good', p.id);
+          S.agency.rep[p.sp] = clamp(S.agency.rep[p.sp] + 0.3, 0, 99);
+        }
+      }
+    }
+    if (S.agency.divisions.includes(sport) || ev.winner) addNews(S, ev.text, ev.winner ? 'good' : 'info');
+  }
+}
+
+// Trêve internationale : convocations
+function intlWeek(S, sport) {
+  const called = SE.callUps(S, sport);
+  const mine = called.filter((x) => x.p.ag === 'P');
+  for (const { p, first, nat } of mine) {
+    p.sat = clamp(p.sat + 3, 0, 100);
+    if (first) { p.val = Math.round(p.val * 1.05); addNews(S, `🌍 Première convocation en sélection pour ${p.n} (${NAT_LABEL[nat]}) ! Sa cote grimpe.`, 'good', p.id); }
+  }
+  const others = mine.filter((x) => !x.first);
+  if (others.length) addNews(S, `🌍 Trêve internationale : ${others.map((x) => `${x.p.n} (${NAT_LABEL[x.nat]})`).join(', ')} ${others.length > 1 ? 'sont convoqués' : 'est convoqué'} en sélection.`, 'info', others.length === 1 ? others[0].p.id : null);
+  else if (!mine.length && clients(S, sport).length && S.agency.divisions.includes(sport)) addNews(S, '🌍 Trêve internationale : aucun de vos clients n\'est convoqué cette fois.', 'info');
+  S.lastCallUps = S.lastCallUps || {};
+  S.lastCallUps[sport] = { w: S.week, ids: mine.map((x) => x.p.id) };
 }
 
 function simulateMatches(S) {
@@ -596,12 +724,13 @@ function simulateMatches(S) {
   for (const [cid, sq] of Object.entries(squads)) {
     const c = S.clubs[cid];
     const sport = leagueById[c.lg].sport;
-    const playing = inSeason(c.lg, S.week);
+    const games = SE.roundsThisWeek(S, c.lg);
     for (const p of sq) {
       if (p.inj > 0) { p.inj--; if (p.inj === 0 && p.ag === 'P') addNews(S, `💪 ${p.n} est rétabli.`, 'good', p.id); }
       p.form = clamp(p.form * 0.8 + gauss() * 2, -10, 10);
+      p.lastRating = null;
     }
-    if (!playing) continue;
+    for (let g = 0; g < games; g++) {
     const avail = sq.filter((p) => p.inj === 0).sort((a, b) => (b.ab + b.form * 0.4) - (a.ab + a.form * 0.4));
     const n = sport === 'foot' ? 11 : 8;
     const avg = sum(avail.slice(0, n), (p) => p.ab) / Math.max(1, Math.min(n, avail.length));
@@ -627,6 +756,7 @@ function simulateMatches(S) {
     });
     // Remplaçants sans temps de jeu
     avail.slice(n).forEach((p) => { p.lastRating = null; });
+    }
   }
 }
 
@@ -740,7 +870,89 @@ function pickBuyer(S, p, opts = {}) {
   return weightedPick(cands, (c) => 1 + Math.max(0, (c.rel || 0)) / 20 + (opts.up && cur && c.rep > cur.rep ? 2 : 0));
 }
 
+// ---------- Proposer un client à un club ----------
+export function offerCheck(S, p, c, pending = false) {
+  if (!p || p.ag !== 'P') return 'Ce joueur n\'est pas votre client.';
+  if (leagueById[c.lg].sport !== p.sp) return 'Mauvais sport.';
+  if (p.club === c.id) return `${p.n} joue déjà à ${c.name}.`;
+  if (p.college) return 'Les universitaires passent par la draft.';
+  if (p.club && transferLocked(S, p)) return `${p.n} vient d'arriver dans son club : il doit y finir la saison (transférable à partir du ${unlockLabel(S, p)}).`;
+  if (p.club && p.sp === 'bask') return 'En basket, un joueur sous contrat ne change d\'équipe que par échange entre clubs : attendez la fin de son contrat.';
+  if (p.club && !isWindowOpen(S, p.sp)) return 'Le mercato est fermé : on ne peut proposer qu\'un joueur libre. Réessayez à l\'ouverture de la fenêtre.';
+  if (!pending && (S.offers || []).some((o) => o.pid === p.id && o.club === c.id)) return 'Proposition déjà envoyée à ce club.';
+  if (!pending && (S.offers || []).filter((o) => o.pid === p.id).length >= 3) return 'Trois propositions sont déjà en cours pour ce joueur.';
+  if (!p.mand?.agent || !S.staff[p.mand.agent]) return 'Ce joueur n\'a pas d\'agent référent.';
+  return null;
+}
+export function offerPlayer(S, pid, cid) {
+  const p = S.players[pid]; const c = S.clubs[cid];
+  const err = offerCheck(S, p, c);
+  if (err) return err;
+  S.offers = S.offers || [];
+  S.offers.push({ pid, club: cid, weeks: randi(1, 2), w: S.week });
+  return `${S.staff[p.mand.agent].n} présente ${p.n} à la direction de ${c.name}. Réponse sous 1 à 2 semaines.`;
+}
+export function offerChance(S, p, c) {
+  const fit = 1 - Math.abs(c.rep - (p.ab + 4)) / 16;
+  return clamp(0.12 + fit * 0.55 + (c.rel || 0) / 150 + agencyRep(S, p.sp) / 300 + (p.form > 3 ? 0.05 : 0), 0.03, 0.88);
+}
+function runOffers(S) {
+  S.offers = (S.offers || []).filter((o) => {
+    if (--o.weeks > 0) return true;
+    const p = S.players[o.pid]; const c = S.clubs[o.club];
+    if (!p || p.ag !== 'P') return false;
+    const err = offerCheck(S, p, c, true);
+    if (err) { addNews(S, `📨 Proposition de ${p.n} à ${c.name} annulée : ${err}`, 'info', p.id); return false; }
+    const ag = S.staff[p.mand.agent];
+    if (!chance(offerChance(S, p, c))) {
+      const why = c.rep > p.ab + 12 ? 'niveau jugé insuffisant pour l\'effectif' : c.rep < p.ab - 14 ? 'trop cher pour leur budget' : pick(['poste déjà bien couvert', 'le coach a d\'autres priorités', 'pas de place dans la masse salariale']);
+      addNews(S, `📨 ${c.name} décline la proposition pour ${p.n} (${why}).`, 'bad', p.id);
+      return false;
+    }
+    c.rel = clamp((c.rel || 0) + 1, -50, 100);
+    const lg = leagueById[c.lg];
+    const years = p.age > 31 ? 1 : randi(2, 4);
+    if (p.club) {
+      const fee = Math.round(p.val * rand(0.75, 1.1) * (0.6 + lg.wealth * 0.3) / 10000) * 10000;
+      const sal = Math.round(Math.max(p.sal * 1.02, expectedSalary(p, c.lg) * rand(0.9, 1.2)) / 1000) * 1000;
+      const wants = playerWantsMove(S, p, c, sal);
+      addApproval(S, {
+        type: 'transfer', title: `Offre de transfert : ${p.n}`, icon: '🔁', sub: `${c.name} (${lg.name}) · suite à votre proposition`,
+        body: `${c.name} répond à votre proposition : ${money(fee)} à ${clubOf(S, p).name} pour ${p.n}, salaire ${money(sal)}/an sur ${years} ans (actuel : ${money(p.sal)}). ${wants > 0.5 ? 'Le joueur est très emballé.' : wants > 0 ? 'Le joueur est plutôt intéressé.' : wants > -0.6 ? 'Le joueur hésite.' : 'Le joueur ne veut pas y aller.'}`,
+        data: { pid: p.id, buyer: c.id, fee, sal, years }, exp: S.week + 2,
+        options: [{ k: 'accept', label: 'Accepter', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
+        def: 'refuse',
+      });
+    } else {
+      const sal = Math.round(expectedSalary(p, c.lg) * rand(0.85, 1.1) / 1000) * 1000;
+      addApproval(S, {
+        type: 'contract', title: `Proposition de contrat : ${p.n}`, icon: '📄', sub: `${c.name} (${lg.name}) · suite à votre proposition`,
+        body: `${c.name} est intéressé par ${p.n} (libre) et propose ${money(sal)}/an pendant ${years} an(s).`,
+        data: { pid: p.id, club: c.id, sal, years }, exp: S.week + 2,
+        options: [{ k: 'accept', label: 'Accepter', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
+        def: 'refuse',
+      });
+    }
+    addNews(S, `📨 ${c.name} est intéressé par ${p.n} : offre reçue (dossier dans Approbations).`, 'good', p.id);
+    if (ag) ag.mor = clamp(ag.mor + 2, 0, 100);
+    return false;
+  });
+}
+
+// Visite d'un agent auprès d'un club (sans point d'action, une fois toutes les 8 semaines par club)
+export function agentVisit(S, cid) {
+  const c = S.clubs[cid];
+  const sport = leagueById[c.lg].sport;
+  if (S.week - (c.visit ?? -99) < 8) return `Un agent est déjà passé récemment. Prochaine visite possible le ${fmtDate(c.visit + 8)}.`;
+  const ag = staffList(S, 'agent').filter((s) => s.lic.includes(sport)).sort((a, b) => b.a.rel - a.a.rel)[0];
+  if (!ag) return 'Aucun agent licencié dans ce sport.';
+  const g = randi(2, 4) + Math.round((ag.a.rel - 10) / 4);
+  c.rel = clamp((c.rel || 0) + Math.max(1, g), -50, 100); c.visit = S.week;
+  return `${ag.n} rend visite au directeur sportif de ${c.name} : relation +${Math.max(1, g)}.`;
+}
+
 function runMarket(S) {
+  runOffers(S);
   const w = S.week;
   for (const sport of ['foot', 'bask']) {
     const open = isWindowOpen(S, sport);
@@ -748,7 +960,7 @@ function runMarket(S) {
     // Clients de l'agence
     for (const p of clients(S, sport)) {
       if (p.inj > 6) continue;
-      if (p.club && open && sport === 'foot' && !hasApproval(S, 'transfer', p.id)) {
+      if (p.club && open && sport === 'foot' && !transferLocked(S, p) && !hasApproval(S, 'transfer', p.id)) {
         const sq = avgSquad(S, p.club);
         let pr = 0.05 + (p.form > 3 ? 0.04 : 0) + (p.ab > sq + 4 ? 0.08 : 0) + (p.wantsMove ? 0.18 : 0) + (wy <= 2 || wy === 26 ? 0.03 : 0);
         if (S.week - (p.lastMove || -99) < 20) pr *= 0.3;
@@ -787,7 +999,7 @@ function runMarket(S) {
             type: 'contract', title: `Proposition de contrat : ${p.n}`, icon: '📄', sub: `${buyer.name} (${leagueById[buyer.lg].name})`,
             body: `${agent.n} a trouvé un club pour ${p.n}, libre de tout contrat : ${money(sal)}/an pendant ${years} an(s).`,
             data: { pid: p.id, club: buyer.id, sal, years }, exp: S.week + 2,
-            options: [{ k: 'accept', label: 'Accepter', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
+            options: [{ k: 'accept', label: 'Accepter', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
             def: 'accept',
           });
         }
@@ -805,7 +1017,7 @@ function runMarket(S) {
       const pool = Object.values(S.players).filter((p) => p.sp === sport && p.ag !== 'P' && (p.club || !p.college));
       for (let i = 0; i < (sport === 'foot' ? 10 : 5); i++) {
         const p = pick(pool);
-        if (!p || (p.club && S.week - (p.lastMove || -99) < 26)) continue;
+        if (!p || transferLocked(S, p)) continue;
         const buyer = pickBuyer(S, p);
         if (!buyer) continue;
         const fee = p.club && sport === 'foot' ? Math.round(p.val * rand(0.8, 1.2) / 10000) * 10000 : 0;
@@ -1046,7 +1258,7 @@ function monthly(S, mk) {
         type: 'sponsor', title: `Sponsoring : ${p.n}`, icon: '💼', sub: brand,
         body: `${brand} veut faire de ${p.n} son ambassadeur : ${money(amt)}/an pendant ${years} an(s). Votre commission : ${money(com)}/an (${pct(S.agency.comm.sponsor)}).`,
         data: { pid: p.id, brand, amt, years }, exp: S.week + 3,
-        options: [{ k: 'accept', label: 'Signer', style: 'primary' }, { k: 'nego', label: 'Négocier', style: '' }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
+        options: [{ k: 'accept', label: 'Signer', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
         def: 'accept',
       });
     }

@@ -4,12 +4,13 @@ import { money, pct, esc, fmtDate, seasonLabel, weekOfYear, monthKey, fmtMonthSh
 import { newGame, leagueById, staffSkill, expectedSalary } from './world.js';
 import * as E from './engine.js';
 import { PHOTOS } from './photos.js';
+import * as SE from './season.js';
 
 let S = null;
 let slot = 1;
 let nav = { tab: 'dash', stack: [] };
 let setup = null;
-const F = { cSport: 'all', cSort: 'ab', sSport: null, sLeague: '', sAge: 40, sFree: false, sQ: '', sSort: 'val', rank: 'rev', hire: 'all' };
+const F = { calSport: null, wSport: null, cSport: 'all', cSort: 'ab', sSport: null, sLeague: '', sAge: 40, sFree: false, sQ: '', sSort: 'val', rank: 'rev', hire: 'all' };
 const app = () => document.getElementById('app');
 export const ACCENTS = {
   emeraude: { name: 'Émeraude', d: ['#10b981', '#34d399'], l: '#047857' },
@@ -31,24 +32,52 @@ function applyAccent(key) {
 
 // ---------- Sauvegarde ----------
 const KEY = (n) => `bigboss_save_${n}`;
+const META = (n) => `bigboss_meta_${n}`;
+// Sauvegardes compressées (gzip + base64) : l'historique des joueurs grossit chaque saison.
+async function pack(str) {
+  if (typeof CompressionStream === 'undefined') return str;
+  const cs = new Blob([str]).stream().pipeThrough(new CompressionStream('gzip'));
+  const buf = new Uint8Array(await new Response(cs).arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return 'gz:' + btoa(bin);
+}
+async function unpack(raw) {
+  if (!raw.startsWith('gz:')) return raw;
+  const bin = atob(raw.slice(3));
+  const buf = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const ds = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(ds).text();
+}
+let saveSeq = 0;
+const serialize = (s) => JSON.stringify(s, (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : k === 'weekLog' ? undefined : v));
 function save() {
   if (!S) return;
-  try { store.set(KEY(slot), JSON.stringify(S, (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : k === 'weekLog' ? undefined : v))); store.set('bigboss_last', String(slot)); }
-  catch (e) { toast('⚠️ Sauvegarde impossible : stockage du navigateur plein.'); }
+  const seq = ++saveSeq; const n = slot;
+  const json = serialize(S);
+  const meta = JSON.stringify({ name: S.agency.name, icon: S.agency.icon, color: S.agency.color, week: S.week, cash: S.agency.cash });
+  pack(json).then((data) => {
+    if (seq !== saveSeq) return; // une sauvegarde plus récente est en route
+    try { store.set(KEY(n), data); store.set(META(n), meta); store.set('bigboss_last', String(n)); }
+    catch (e) { toast('⚠️ Sauvegarde impossible : stockage du navigateur plein. Supprimez une ancienne partie.'); }
+  }).catch(() => { try { store.set(KEY(n), json); store.set(META(n), meta); } catch { toast('⚠️ Sauvegarde impossible : stockage du navigateur plein.'); } });
 }
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { localStorage.setItem(k, v); },
   del(k) { try { localStorage.removeItem(k); } catch { /* stockage indisponible */ } },
 };
-function loadSlot(n) {
+async function loadSlot(n) {
   const raw = store.get(KEY(n));
   if (!raw) return null;
-  try { return JSON.parse(raw); } catch { return null; }
+  try { return JSON.parse(await unpack(raw)); } catch { return null; }
 }
 function slotMeta(n) {
-  const s = loadSlot(n);
-  return s ? { name: s.agency.name, icon: s.agency.icon, color: s.agency.color, week: s.week, cash: s.agency.cash } : null;
+  const raw = store.get(KEY(n));
+  if (!raw) return null;
+  try { const m = store.get(META(n)); if (m) return JSON.parse(m); } catch { /* méta illisible */ }
+  if (raw.startsWith('{')) { try { const s = JSON.parse(raw); return { name: s.agency.name, icon: s.agency.icon, color: s.agency.color, week: s.week, cash: s.agency.cash }; } catch { return null; } }
+  return { name: 'Partie sauvegardée', icon: '💾', color: '#334', week: 0, cash: 0 };
 }
 
 // ---------- Helpers de rendu ----------
@@ -86,8 +115,9 @@ export function toast(msg) {
   document.querySelector('.toast')?.remove();
   const d = document.createElement('div');
   d.className = 'toast'; d.textContent = msg;
+  d.addEventListener('click', () => d.remove());
   document.body.appendChild(d);
-  clearTimeout(toastT); toastT = setTimeout(() => d.remove(), 3200);
+  clearTimeout(toastT); toastT = setTimeout(() => d.remove(), Math.min(9000, 3500 + msg.length * 35));
 }
 function sheet(html) {
   closeSheet();
@@ -112,7 +142,7 @@ export function render() {
   const top = nav.stack[nav.stack.length - 1];
   const body = top ? VIEWS[top.v](top.a) : VIEWS[nav.tab]();
   const nAppr = S.approvals.length;
-  const tabs = [['dash', '📊', 'Tableau'], ['appr', '📥', 'Approbations'], ['clients', '🧑‍🤝‍🧑', 'Clients'], ['ent', '🏢', 'Entreprise'], ['perso', '🕶️', 'Vie perso']];
+  const tabs = [['dash', '📊', 'Tableau'], ['appr', '📥', 'Dossiers'], ['clients', '🧑‍🤝‍🧑', 'Clients'], ['monde', '🌍', 'Monde'], ['ent', '🏢', 'Agence'], ['perso', '🕶️', 'Perso']];
   const city = E.city(S);
   app().innerHTML = `
     <header class="top">
@@ -234,6 +264,9 @@ const VIEWS = {
       <div style="margin:8px 0">${bar(S.boss.energy, S.boss.energy < 25 ? 'r' : 'g')}</div>
       <div class="small muted">${S.boss.vacation ? `🌴 En vacances encore ${S.boss.vacation} semaine(s).` : `${S.boss.ap} point(s) d'action : rencontrer des clients, accompagner un démarchage, déjeuner avec un club, faire passer des entretiens.`}</div>
       <div class="btns">${btn('👥 Réunion d\'équipe (2 PA)', 'teamMeeting', '', '', S.boss.ap < 2)}</div></div>`;
+    const evs = S.agency.divisions.flatMap((d) => SE.currentEvents(S, d).filter((e) => ['mercato', 'intl', 'final', 'cup', 'draft', 'break'].includes(e.type)).map((e) => ({ e, d })));
+    const nx = S.agency.divisions.flatMap((d) => SE.nextEvents(S, d, 1).map((e) => ({ e, d })));
+    html += `<div class="card tap" data-act="push" data-a="calendar:${S.agency.divisions[0]}"><div class="row"><span style="font-size:24px">📅</span><div class="grow"><b>${evs.length ? evs.map(({ e }) => `${e.ic} ${e.name}`).join(' · ') : 'Pas d\'événement majeur cette semaine'}</b><div class="small muted">${evs.filter(({ e }) => e.type === 'mercato').map(({ e }) => `Fermeture le ${SE.dayLabel(SE.eventDates(S, e).to, 1)}. `).join('')}${nx.length ? `À venir : ${nx.map(({ e }) => `${e.name} (${SE.dayLabel(SE.eventDates(S, e).from)})`).join(' · ')}` : ''}</div></div><span class="muted">›</span></div></div>`;
     if (S.approvals.length) html += `<div class="card tap appr ${urgent ? 'urgent' : ''}" data-act="tab" data-a="appr"><div class="row"><span style="font-size:24px">📥</span><div class="grow"><b>${S.approvals.length} dossier(s) en attente</b><div class="small muted">${urgent ? `${urgent} urgent(s) · ` : ''}${S.approvals.slice(0, 3).map((a) => esc(a.title)).join(' · ')}</div></div><span class="muted">›</span></div></div>`;
     // Démarchages
     if (S.pitches.length) {
@@ -292,6 +325,7 @@ const VIEWS = {
       ['divisions', '🏟️', 'Divisions sportives', S.agency.divisions.map((d) => SPORTS[d].name).join(', ')],
       ['offices', '🏢', 'Locaux', E.office(S).name],
       ['finances', '💶', 'Finances', `Trésorerie ${money(S.agency.cash)}`],
+      ['calendar', '📅', 'Calendrier de la saison', 'Mercato, championnats, trêves, congés'],
       ['rankings', '🏆', 'Classements des agences', S.rankings ? `Officiel : ${ord(S.rankings.pos)}` : 'Publication fin décembre'],
       ['rivals', '🦈', 'Agences rivales', `${Object.keys(S.rivals).length} agences`],
       ['delegation', '⚖️', 'Délégation et commissions', 'Seuils d\'autorisation, taux'],
@@ -344,9 +378,10 @@ const VIEWS = {
     const avg = p.st.m ? (p.st.r / p.st.m).toFixed(2) : '—';
     let html = back() + `<div class="hero">${photo(p.sp) ? `<div class="ph-hero" style="background-image:linear-gradient(180deg,rgba(8,14,26,.1),var(--bg)),url(${photo(p.sp)})"><span class="ini">${esc(p.n.split(' ').map((x) => x[0]).slice(0, 2).join(''))}</span></div>` : `<div class="big">${SPORTS[p.sp].icon}</div>`}<h1>${esc(p.n)}</h1>
       <div class="muted">${flag(p.nat)} ${NAT_LABEL[p.nat] || ''} · ${p.age} ans · ${POS_LABEL[p.pos]}</div>
-      <div style="margin-top:6px">${c ? `<span class="pill">${esc(c.name)} · ${esc(lg.name)}</span>` : `<span class="pill bad">${p.college ? 'Université (draft en juin)' : 'Sans club'}</span>`}
+      <div style="margin-top:6px">${c ? `<span class="pill" data-act="push" data-a="club:${c.id}" style="cursor:pointer">${esc(c.name)} · ${esc(lg.name)} ›</span>` : `<span class="pill bad">${p.college ? 'Université (draft en juin)' : 'Sans club'}</span>`}
       ${mine ? '<span class="pill gold">Client</span>' : p.ag ? `<span class="pill">${esc(S.rivals[p.ag].name)}</span>` : '<span class="pill good">Sans agent</span>'}
-      ${p.inj ? `<span class="pill bad">🚑 ${p.inj} sem.</span>` : ''}</div></div>`;
+      ${p.inj ? `<span class="pill bad">🚑 ${p.inj} sem.</span>` : ''}
+      ${p.intl?.caps ? `<span class="pill info">🌍 International · ${p.intl.caps} sél.</span>` : ''}</div></div>`;
     html += `<div class="card"><div class="grid2">
       <div class="kv"><small>Niveau</small><b>${lvl(k.ab, k.txt)}</b></div>
       <div class="kv"><small>Potentiel</small><b>${k.pot}</b></div>
@@ -356,13 +391,14 @@ const VIEWS = {
       <div class="kv"><small>Forme</small><b class="${p.form > 2 ? 'pos' : p.form < -2 ? 'neg' : ''}">${p.form > 0 ? '+' : ''}${p.form.toFixed(1)}</b></div>
     </div>${!mine && !S.known[pid] ? '<div class="small muted" style="margin-top:8px">Niveau inconnu : envoyez un recruteur pour obtenir un rapport.</div>' : ''}
     ${!mine && S.known[pid] ? `<div class="small muted" style="margin-top:8px">Rapport du ${fmtDate(S.known[pid].w)}. La précision dépend du recruteur et des analystes.</div>` : ''}</div>`;
-    html += sec(`Saison ${seasonLabel(S.week)}`);
+    html += sec(`Saison ${seasonLabel(S.week)}${c ? ` · ${esc(c.name)}` : ''}`);
     html += `<div class="card"><div class="grid2">
       <div class="kv"><small>Matchs</small><b>${p.st.m}</b></div>
       ${p.sp === 'foot' ? `<div class="kv"><small>Buts / passes</small><b>${p.st.g} / ${p.st.a}</b></div>` : `<div class="kv"><small>Points / match</small><b>${p.st.m ? (p.st.pts / p.st.m).toFixed(1) : '—'}</b></div>`}
       <div class="kv"><small>Note moyenne</small><b>${avg}</b></div>
       <div class="kv"><small>Dernier match</small><b>${p.lastRating ? p.lastRating.toFixed(1) : '—'}</b></div>
-    </div>${p.last && p.last.m ? `<div class="small muted" style="margin-top:8px">Saison précédente : ${p.last.m} matchs${p.sp === 'foot' ? `, ${p.last.g} buts` : `, ${(p.last.pts / p.last.m).toFixed(1)} pts/match`}.</div>` : ''}</div>`;
+    </div>${p.joined != null && c ? `<div class="small muted" style="margin-top:8px">Arrivé à ${esc(c.name)} le ${fmtDate(p.joined)}.${E.transferLocked(S, p) ? ` Ne peut pas être transféré avant le ${E.unlockLabel(S, p)} (une saison minimum).` : ''}</div>` : ''}</div>`;
+    html += historyBlock(p);
     if (mine) {
       const ag = S.staff[p.mand.agent];
       const rate = E.salaryCommissionRate(S, p);
@@ -385,6 +421,7 @@ const VIEWS = {
         ${btn('🍽️ Rencontrer (1 PA)', 'meetClient', pid, 'primary', S.boss.ap < 1)}
         ${btn('🔄 Changer d\'agent', 'pickAgent', pid)}
         ${c ? btn('🤝 Déjeuner avec le club (1 PA)', 'clubLunch', c.id, '', S.boss.ap < 1) : ''}
+        ${btn('📨 Proposer à un club', 'offerPick', pid)}
         ${p.sp === 'foot' && c ? btn(p.wantsMove ? '✋ Retirer du marché' : '🔁 Demander un transfert', 'toggleMove', pid) : ''}
         ${btn('Rompre le mandat', 'askRelease', pid, 'danger')}
       </div>
@@ -533,6 +570,76 @@ const VIEWS = {
     return html;
   },
 
+  monde() {
+    if (!F.wSport) F.wSport = S.agency.divisions[0];
+    let html = `<div class="chips">${['foot', 'bask'].map((d) => `<button class="chip ${F.wSport === d ? 'on' : ''}" data-act="f" data-a="wSport:${d}">${SPORTS[d].icon} ${SPORTS[d].name}</button>`).join('')}</div>`;
+    const now = SE.currentEvents(S, F.wSport).filter((e) => e.type !== 'rest' || SE.currentEvents(S, F.wSport).length === 1);
+    const next = SE.nextEvents(S, F.wSport, 3);
+    html += sec('Calendrier', 'Tout voir', 'push', `calendar:${F.wSport}`);
+    html += `<div class="card" style="padding:0">${now.map((e) => calRow(e)).join('')}${next.map((e) => calRow(e)).join('')}</div>`;
+    html += sec('Championnats');
+    html += `<div class="list">${LEAGUES.filter((l) => l.sport === F.wSport).map((l) => {
+      const st = SE.standings(S, l.id); const lead = st[0];
+      const n = E.clients(S).filter((p) => p.club && S.clubs[p.club].lg === l.id).length;
+      return `<div class="item" data-act="push" data-a="league:${l.id}"><div class="av">${SPORTS[l.sport].icon}</div><div class="t"><b>${esc(l.name)}</b><small>${esc(l.country)} · ${st.length} clubs${lead && lead.r[0] ? ` · 1er : ${esc(S.clubs[lead.id].name)}` : ''}${n ? ` · ${n} client(s)` : ''}</small></div><span class="muted">›</span></div>`;
+    }).join('')}</div>`;
+    html += sec('Palmarès', 'Tout voir', 'push', 'honours');
+    const hon = (S.honours || []).filter((h) => h.sport === F.wSport).slice(0, 4);
+    html += hon.length ? `<div class="list">${hon.map((h) => `<div class="item" data-act="push" data-a="club:${h.club}"><div class="av">🏆</div><div class="t"><b>${esc(S.clubs[h.club].name)}</b><small>${esc(h.comp)} ${h.s}-${String(h.s + 1).slice(2)}</small></div></div>`).join('')}</div>` : '<div class="card small muted">Les premiers titres seront attribués en fin de saison (mai-juin).</div>';
+    html += `<div class="btns">${btn('🔭 Rechercher des joueurs', 'push', 'search', 'primary')}</div>`;
+    return html;
+  },
+
+  calendar(sport) {
+    sport = F.calSport || sport || S.agency.divisions[0];
+    const ev = SE.CALENDAR[sport].slice().sort((a, b) => a.from - b.from || a.to - b.to);
+    return back() + `<div class="chips">${['foot', 'bask'].map((d) => `<button class="chip ${sport === d ? 'on' : ''}" data-act="f" data-a="calSport:${d}">${SPORTS[d].icon} ${SPORTS[d].name}</button>`).join('')}</div>
+      <div class="small muted" style="margin:0 4px 8px">Saison ${seasonLabel(S.week)} · nous sommes le ${fmtDate(S.week)}. ${sport === 'foot' ? 'Un joueur transféré doit finir la saison dans son nouveau club avant de pouvoir repartir.' : 'En NBA, pas d\'indemnités de transfert : les joueurs changent d\'équipe en fin de contrat (agence libre) ou par échange.'}</div>
+      <div class="card" style="padding:0">${ev.map((e) => calRow(e)).join('')}</div>`;
+  },
+
+  league(lgId) {
+    const lg = leagueById[lgId];
+    const st = SE.standings(S, lgId);
+    const foot = lg.sport === 'foot';
+    const T = S.tables?.[lgId];
+    const mine = new Set(E.clients(S).map((p) => p.club));
+    const zone = { ENG: 4, ESP: 4, ITA: 3, GER: 3, FRA: 2, LPA: 0, BEUR: 8, BFRA: 8, BAFR: 4 }[lgId] || 0;
+    return back() + `<div class="hero"><div class="big">${SPORTS[lg.sport].icon}</div><h1>${esc(lg.name)}</h1><div class="muted">${esc(lg.country)} · saison ${seasonLabel(S.week)} · ${T ? `${T.played}/${T.total} journées` : ''}</div></div>
+      <div class="card" style="padding:6px 10px"><table class="tbl"><tr><th>#</th><th style="text-align:left">Club</th><th>J</th>${foot ? '<th>G</th><th>N</th><th>P</th><th>Diff</th><th>Pts</th>' : '<th>V</th><th>D</th><th>%</th>'}</tr>
+      ${st.map((x, i) => { const r = x.r; return `<tr class="tap ${mine.has(x.id) ? 'hl' : ''} ${i < zone ? 'z' : ''}" data-act="push" data-a="club:${x.id}"><td>${i + 1}</td><td class="c">${esc(S.clubs[x.id].name)}</td><td>${r[0]}</td>${foot ? `<td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4] - r[5] > 0 ? '+' : ''}${r[4] - r[5]}</td><td><b>${r[6]}</b></td>` : `<td>${r[1]}</td><td>${r[3]}</td><td>${r[0] ? (r[1] / r[0]).toFixed(3).slice(1) : '—'}</td>`}</tr>`; }).join('')}
+      </table><div class="small muted" style="margin:6px 0 2px">${zone ? `Trait vert : ${foot ? 'places qualificatives pour la Ligue des champions' : 'qualifiés pour les playoffs'}. ` : ''}En surbrillance : clubs de vos clients.</div></div>`;
+  },
+
+  club(cid) {
+    const c = S.clubs[cid];
+    if (!c) return back() + '<div class="empty">Club introuvable.</div>';
+    const lg = leagueById[c.lg];
+    const squad = Object.values(S.players).filter((p) => p.club === cid).sort((a, b) => b.ab - a.ab);
+    const pos = SE.leaguePos(S, cid);
+    const T = S.tables?.[c.lg]?.rows[cid];
+    const titles = (S.honours || []).filter((h) => h.club === cid);
+    const budget = lg.wealth >= 1.5 ? 'très élevé' : lg.wealth >= 0.9 ? 'élevé' : lg.wealth >= 0.4 ? 'moyen' : 'modeste';
+    const mineHere = squad.filter((p) => p.ag === 'P');
+    let html = back() + `<div class="hero"><div class="big">${SPORTS[lg.sport].icon}</div><h1>${esc(c.name)}</h1><div class="muted">${esc(lg.name)} · ${pos ? `${ord(pos)} du classement` : ''}${T && T[0] ? ` · ${lg.sport === 'foot' ? `${T[6]} pts` : `${T[1]}-${T[3]}`}` : ''}</div></div>
+      <div class="card"><div class="grid2">
+        <div class="kv"><small>Prestige</small><b>${lvl(c.rep)}</b></div>
+        <div class="kv"><small>Budget</small><b>${budget}</b></div>
+        <div class="kv"><small>Relation avec l'agence</small><b>${relLabel(c.rel)} (${Math.round(c.rel || 0)})</b></div>
+        <div class="kv"><small>Vos clients ici</small><b>${mineHere.length}</b></div>
+      </div>${titles.length ? `<div class="small" style="margin-top:8px">🏆 ${titles.map((h) => `${esc(h.comp)} ${h.s}-${String(h.s + 1).slice(2)}`).join(' · ')}</div>` : ''}</div>
+      <div class="btns">${btn('🍽️ Déjeuner avec la direction (1 PA)', 'clubLunch', cid, 'primary', S.boss.ap < 1)}${btn('🤝 Envoyer un agent', 'visitClub', cid)}${btn('📨 Proposer un client', 'offerClub', cid)}</div>
+      <div class="small muted" style="margin:0 4px 10px">Une bonne relation augmente les chances que le club accepte vos joueurs et améliore ses offres.</div>`;
+    html += sec(`Effectif (${squad.length})`);
+    html += `<div class="list">${squad.map((p) => playerItem(p)).join('')}</div>`;
+    return html;
+  },
+
+  honours() {
+    const list = S.honours || [];
+    return back() + sec('Palmarès') + (list.length ? `<div class="list">${list.map((h) => `<div class="item" data-act="push" data-a="club:${h.club}"><div class="av">${SPORTS[h.sport].icon}</div><div class="t"><b>${esc(S.clubs[h.club].name)}</b><small>${esc(h.comp)} · ${h.s}-${String(h.s + 1).slice(2)}</small></div><span>🏆</span></div>`).join('')}</div>` : '<div class="empty">Aucun titre attribué pour l\'instant.</div>');
+  },
+
   rankings() {
     const R = E.computeRankings(S);
     const cats = [['rev', 'Mondial (CA)'], ['aum', 'Valeur sous gestion'], ['clients', 'Nombre de clients'], ['stars', 'Les stars'], ['revFoot', 'Football'], ['revBask', 'Basket'], ['agents', 'Agent de l\'année']];
@@ -627,6 +734,52 @@ function newsList(items) {
   if (!items.length) return `<div class="card empty">Rien pour l'instant.</div>`;
   return `<div class="list">${items.map((n) => `<div class="news ${n.type}" ${n.ref && S.players[n.ref] ? `data-act="push" data-a="player:${n.ref}" style="cursor:pointer"` : ''}><span class="w">${weekLabel(n.w)}</span><span class="tx">${esc(n.text)}</span></div>`).join('')}</div>`;
 }
+function historyBlock(p) {
+  const rows = (p.hist || []).slice().reverse();
+  const cur = { s: Number(seasonLabel(S.week).slice(0, 4)), c: p.club, m: p.st.m, g: p.st.g, a: p.st.a, r: p.st.r, pts: p.st.pts, cap: p.capsS || 0, now: true };
+  const all = (p.club || cur.m) ? [cur, ...rows] : rows;
+  let html = sec('Historique saison par saison');
+  if (!all.length) return html + '<div class="card small muted">Pas encore d\'historique.</div>';
+  const foot = p.sp === 'foot';
+  html += `<div class="card" style="padding:6px 10px;overflow-x:auto"><table class="tbl"><tr><th>Saison</th><th style="text-align:left">Club</th><th>MJ</th>${foot ? '<th>B</th><th>Pd</th>' : '<th>Pts/m</th>'}<th>Note</th><th>Sél.</th></tr>
+    ${all.map((h) => `<tr ${h.c ? `class="tap" data-act="push" data-a="club:${h.c}"` : ''}><td>${String(h.s).slice(2)}-${String(h.s + 1).slice(2)}${h.now ? '*' : ''}</td><td class="c">${h.c ? esc(S.clubs[h.c]?.name || '?') : 'Sans club'}</td><td>${h.m}</td>${foot ? `<td>${h.g}</td><td>${h.a}</td>` : `<td>${h.m ? (h.pts / h.m).toFixed(1) : '—'}</td>`}<td>${h.m ? (h.r / h.m).toFixed(1) : '—'}</td><td>${h.cap || ''}</td></tr>`).join('')}
+  </table><div class="small muted" style="margin:6px 0 2px">* saison en cours. Sél. = matchs avec la sélection.</div></div>`;
+  if (p.intl?.caps) html += `<div class="card small">🌍 <b>${NAT_LABEL[p.nat] || p.nat}</b> : ${p.intl.caps} sélection(s)${p.sp === 'foot' ? `, ${p.intl.g} but(s)` : ''} depuis le début de la partie. Dernière convocation : ${fmtDate(p.intl.last)}.</div>`;
+  if (p.titles?.length) html += `<div class="card small">🏆 <b>Palmarès</b> : ${p.titles.map(esc).join(' · ')}</div>`;
+  return html;
+}
+function calRow(e, sport) {
+  const wy = weekOfYear(S.week);
+  const st = wy > e.to ? 'past' : wy >= e.from ? 'now' : '';
+  return `<div class="cal ${st}"><span class="ic">${e.ic}</span><div class="t"><b>${e.name}</b><small>${e.desc || ''}</small></div><div class="d">${SE.eventDates(S, e).label}${st === 'now' ? '<br><span class="pill gold">en cours</span>' : st === 'past' ? '<br>terminé' : ''}</div></div>`;
+}
+function negoSheet(aid) {
+  const a = S.approvals.find((x) => x.id === aid);
+  if (!a || !a.neg) { closeSheet(); render(); return; }
+  const N = a.neg; const p = S.players[a.data.pid];
+  const party = E.negoParty(S, a);
+  negUI = { aid, ask: {} };
+  const info = { fee: ['Indemnité de transfert', 10000], sal: ['Salaire annuel du joueur', 1000], amt: ['Montant annuel du contrat', 1000] };
+  const ref = a.type === 'transfer' ? `Valeur marchande : <b>${money(p.val)}</b> · salaire actuel : <b>${money(p.sal)}</b>/an` : a.type === 'sponsor' ? `Notre commission : ${pct(S.agency.comm.sponsor)}` : p ? `Salaire actuel : <b>${p.sal ? money(p.sal) + '/an' : 'aucun'}</b>` : '';
+  const sliders = Object.keys(N.cur).map((k) => {
+    const cur = N.cur[k];
+    const max = Math.max(cur * 1.6, k === 'fee' ? (p?.val || 0) * 1.5 : 0);
+    const v = Math.round(cur * 1.1 / info[k][1]) * info[k][1];
+    negUI.ask[k] = v;
+    return `<div class="negk"><span>${info[k][0]}</span><b id="nv-${k}">${money(v)}</b></div>
+      <input type="range" min="${cur}" max="${Math.round(max)}" step="${info[k][1]}" value="${v}" data-in="neg:${k}">
+      <div class="small muted">Leur offre : ${money(cur)} · demander +${pct(0.1)} par défaut</div>`;
+  }).join('');
+  sheet(`<h2>🤝 Négociation avec ${esc(party)}</h2>
+    <div class="small muted">${p ? `${esc(p.n)} · ` : ''}${ref}</div>
+    <div class="nlog">${N.log.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
+    ${N.last ? '<div class="small neg" style="margin-bottom:6px">⚠️ C\'est leur dernière offre : une nouvelle demande au-dessus risque de tout faire capoter.</div>' : '<div class="small muted">Demandez plus et voyez leur réaction. Trop gourmand ou trop insistant : ils quittent la table.</div>'}
+    ${sliders}
+    <div class="btns">${btn('📤 Proposer', 'negoSend', aid, 'primary')}${btn(`✅ Accepter leur offre`, 'negoAccept', aid)}</div>
+    <div class="btns">${btn('Plus tard', 'closeSheet', '', 'ghost')}${btn('Refuser l\'offre', 'negoRefuse', aid, 'danger')}</div>`);
+}
+let negUI = { aid: null, ask: {} };
+
 function apprCard(a) {
   const p = a.data.pid ? S.players[a.data.pid] : null;
   const dl = a.exp - S.week;
@@ -634,7 +787,8 @@ function apprCard(a) {
     <div class="hd"><span class="ic">${a.icon}</span><div class="grow"><b>${esc(a.title)}</b><div class="small muted">${esc(a.sub || '')} · ${dl <= 0 ? '<span class="neg">dernière semaine</span>' : `${dl} sem. pour décider`}</div></div>
     ${p ? `<button class="link" data-act="push" data-a="player:${p.id}">Fiche ›</button>` : ''}</div>
     <p>${esc(a.body)}</p>
-    <div class="btns">${a.options.map((o) => btn(o.label, 'appr', `${a.id}|${o.k}`, o.style, (o.ap && S.boss.ap < o.ap) || (S.boss.vacation > 0))).join('')}</div>
+    ${a.neg ? `<div class="small" style="margin:-4px 0 6px"><b>Négociation en cours</b> · offre actuelle : ${esc(E.negoText(a, a.neg.cur))}${a.neg.last ? ' (dernière offre)' : ''}</div>` : ''}
+    <div class="btns">${a.neg ? btn('🤝 Reprendre la négociation', 'negoOpen', a.id, 'primary') : ''}${a.options.filter((o) => !(a.neg && o.k === 'boss')).map((o) => btn(o.label, 'appr', `${a.id}|${o.k}`, o.style, (o.ap && S.boss.ap < o.ap) || S.boss.vacation > 0)).join('')}</div>
     ${S.boss.vacation > 0 ? '<div class="small muted" style="margin-top:6px">🌴 Vous êtes en vacances : le dossier attendra ou recevra la décision par défaut.</div>' : ''}
   </div>`;
 }
@@ -657,7 +811,7 @@ const A = {
     A.newGameForce();
   },
   newGameForce() { closeSheet(); setup = { step: 0, name: '', slogan: 'Des carrières, pas des contrats.', boss: '', icon: '🦁', color: '#10b981', city: 'lome', sport: 'foot', difficulty: 'moyen', currency: 'EUR' }; render(); },
-  load(n) { const s = loadSlot(Number(n)); if (!s) return toast('Sauvegarde illisible.'); S = s; slot = Number(n); nav = { tab: 'dash', stack: [] }; render(); },
+  async load(n) { const s = await loadSlot(Number(n)); if (!s) return toast('Sauvegarde illisible.'); S = E.migrate(s); slot = Number(n); nav = { tab: 'dash', stack: [] }; render(); },
   sIcon(i) { setup.icon = i; render(); },
   sColor(c) { setup.color = c; render(); },
   sCity(c) { setup.city = c; render(); },
@@ -668,7 +822,7 @@ const A = {
   sGo() {
     app().innerHTML = '<div class="title"><div class="tag">CRÉATION DU MONDE</div><div class="rule"></div><h1>Génération des ligues, clubs et joueurs…</h1></div>';
     setTimeout(() => {
-      S = newGame({ ...setup, name: setup.name.trim(), boss: setup.boss.trim() || 'Le Patron' });
+      S = E.migrate(newGame({ ...setup, name: setup.name.trim(), boss: setup.boss.trim() || 'Le Patron' }));
       setup = null; nav = { tab: 'dash', stack: [] };
       E.addNews(S, `🎉 ${S.agency.name} ouvre ses portes à ${E.city(S).name}. Le mercato d'été bat son plein.`, 'good');
       E.refreshMarket(S, 'free');
@@ -677,7 +831,7 @@ const A = {
   },
   quit() { save(); S = null; setup = null; render(); },
   askDelete() { confirmSheet('Supprimer la partie ?', 'Cette action est définitive.', 'doDelete', '', 'Supprimer', 'danger'); },
-  doDelete() { closeSheet(); store.del(KEY(slot)); S = null; render(); },
+  doDelete() { closeSheet(); store.del(KEY(slot)); store.del(META(slot)); S = null; render(); },
   saveNow() { save(); toast('Partie sauvegardée.'); },
   async copySave() {
     try { await navigator.clipboard.writeText(JSON.stringify(S)); toast('Sauvegarde copiée dans le presse-papiers.'); }
@@ -689,7 +843,7 @@ const A = {
   },
   import() {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
-    inp.onchange = async () => { try { const s = JSON.parse(await inp.files[0].text()); if (!s.agency || !s.players) throw 0; S = s; save(); nav = { tab: 'dash', stack: [] }; render(); toast('Partie importée.'); } catch { toast('Fichier invalide.'); } };
+    inp.onchange = async () => { try { const s = JSON.parse(await inp.files[0].text()); if (!s.agency || !s.players) throw 0; S = E.migrate(s); save(); nav = { tab: 'dash', stack: [] }; render(); toast('Partie importée.'); } catch { toast('Fichier invalide.'); } };
     inp.click();
   },
 
@@ -710,15 +864,47 @@ const A = {
   goAppr() { closeSheet(); A.tab('appr'); },
   appr(arg) {
     const [id, k] = arg.split('|');
+    if (k === 'boss') return A.negoOpen(id);
     const r = E.resolveApproval(S, id, k);
     toast(r.msg); save(); render();
+  },
+  negoOpen(id) {
+    const r = E.negoStart(S, id);
+    if (!r.ok) return toast(r.msg);
+    save(); render(); negoSheet(id);
+  },
+  negoSend(id) {
+    const r = E.negoPropose(S, id, { ...negUI.ask });
+    save(); render();
+    if (r.done) { closeSheet(); toast(r.msg); } else negoSheet(id);
+  },
+  negoAccept(id) { const r = E.negoAccept(S, id); closeSheet(); save(); render(); toast(r.msg); },
+  negoRefuse(id) { closeSheet(); const r = E.resolveApproval(S, id, 'refuse'); save(); render(); toast(r.msg); },
+  visitClub(cid) { toast(E.agentVisit(S, cid)); save(); render(); },
+  offerPick(pid) {
+    const p = S.players[pid];
+    const lgs = LEAGUES.filter((l) => l.sport === p.sp);
+    if (!F.oLeague || !lgs.some((l) => l.id === F.oLeague)) F.oLeague = lgs[0].id;
+    const clubs = Object.values(S.clubs).filter((c) => c.lg === F.oLeague && c.id !== p.club).sort((a, b) => b.rep - a.rep);
+    sheet(`<h2>📨 Proposer ${esc(p.n)}</h2><div class="small muted">Votre agent présente le joueur au club. Réponse sous 1 à 2 semaines ; si le club est intéressé, une offre arrive dans vos dossiers.</div>
+      <div class="chips" style="margin-top:8px">${lgs.map((l) => `<button class="chip ${F.oLeague === l.id ? 'on' : ''}" data-act="offerLeague" data-a="${pid}|${l.id}">${esc(l.name)}</button>`).join('')}</div>
+      <div class="list">${clubs.map((c) => { const err = E.offerCheck(S, p, c); const ch = Math.round(E.offerChance(S, p, c) * 100); return `<div class="item" ${err ? '' : `data-act="doOffer" data-a="${pid}|${c.id}"`} style="${err ? 'opacity:.55' : ''}"><div class="av">${SPORTS[p.sp].icon}</div><div class="t"><b>${esc(c.name)}</b><small>prestige ${c.rep} · relation ${Math.round(c.rel || 0)}${err ? ` · ${esc(err)}` : ''}</small></div><div class="r"><b>${ch} %</b><small>intérêt</small></div></div>`; }).join('')}</div>`);
+  },
+  offerLeague(arg) { const [pid, lg] = arg.split('|'); F.oLeague = lg; A.offerPick(pid); },
+  doOffer(arg) { const [pid, cid] = arg.split('|'); closeSheet(); toast(E.offerPlayer(S, pid, cid)); save(); render(); },
+  offerClub(cid) {
+    const c = S.clubs[cid];
+    const cl = E.clients(S, leagueById[c.lg].sport).filter((p) => p.club !== cid);
+    sheet(`<h2>📨 Proposer un client à ${esc(c.name)}</h2><div class="list">${cl.map((p) => { const err = E.offerCheck(S, p, c); return `<div class="item" ${err ? '' : `data-act="doOffer" data-a="${p.id}|${cid}"`} style="${err ? 'opacity:.55' : ''}"><div class="av">${SPORTS[p.sp].icon}</div><div class="t"><b>${esc(p.n)}</b><small>${p.age} ans · niveau ${p.ab} · ${E.clubOf(S, p) ? esc(E.clubOf(S, p).name) : 'libre'}${err ? ` · ${esc(err)}` : ''}</small></div><div class="r"><b>${Math.round(E.offerChance(S, p, c) * 100)} %</b><small>intérêt</small></div></div>`; }).join('') || '<div class="empty">Aucun client dans ce sport.</div>'}</div>`);
   },
   teamMeeting() { toast(E.bossTeamMeeting(S)); render(); },
   meetClient(pid) { toast(E.bossMeetClient(S, pid)); render(); },
   clubLunch(cid) { toast(E.bossClubLunch(S, cid)); render(); },
   joinPitch(pid) { toast(E.bossJoinPitch(S, pid)); render(); },
   toggleMove(pid) {
-    const p = S.players[pid]; p.wantsMove = !p.wantsMove;
+    const p = S.players[pid];
+    if (!p.wantsMove && E.transferLocked(S, p)) return toast(`${p.n} vient d'arriver dans son club : il doit y finir la saison. Transfert possible à partir du ${E.unlockLabel(S, p)}.`);
+    p.wantsMove = !p.wantsMove;
     if (p.wantsMove) { const c = E.clubOf(S, p); c.rel = clamp((c.rel || 0) - 4, -50, 100); }
     toast(p.wantsMove ? (E.isWindowOpen(S, 'foot') ? 'Le joueur est placé sur le marché. Les offres vont arriver.' : 'Le joueur sera proposé aux clubs à la prochaine fenêtre de transferts.') : 'Le joueur n\'est plus sur le marché.');
     render();
@@ -810,12 +996,13 @@ export function init() {
     if (e.type === 'input' && el.tagName === 'SELECT') return;
     const k = el.dataset.in;
     if (k.startsWith('th:')) { const key = k.slice(3); S.agency.thresholds[key] = key === 'renewAuto' ? el.value === 'true' : Number(el.value); save(); return; }
+    if (k.startsWith('neg:')) { const key = k.slice(4); negUI.ask[key] = Number(el.value); const lab = document.getElementById(`nv-${key}`); if (lab) lab.textContent = money(Number(el.value)); return; }
     if (k.startsWith('rate:')) { S.agency.comm[k.slice(5)] = Number(el.value) / 1000; if (e.type === 'change') { save(); render(); } else { const lab = el.previousElementSibling?.querySelector('b'); if (lab) lab.textContent = pct(Number(el.value) / 1000, 1); } return; }
     IN[k]?.(el.value);
   };
   document.addEventListener('input', onInput);
-  document.addEventListener('change', (e) => { const el = e.target.closest('[data-in]'); if (el && (el.tagName === 'SELECT' || el.dataset.in.startsWith('rate:') || el.dataset.in === 'bossSalary')) onInput(e); });
+  document.addEventListener('change', (e) => { const el = e.target.closest('[data-in]'); if (el && (el.tagName === 'SELECT' || el.dataset.in.startsWith('rate:') || el.dataset.in.startsWith('neg:') || el.dataset.in === 'bossSalary')) onInput(e); });
   const last = Number(store.get('bigboss_last'));
-  if (last && loadSlot(last)) slot = last;
+  if (last && store.get(KEY(last))) slot = last;
   render();
 }
