@@ -154,6 +154,7 @@ function negotiate(S, agent, boss = false) {
 export function resolveApproval(S, id, opt) {
   const a = S.approvals.find((x) => x.id === id);
   if (!a) return { msg: 'Dossier introuvable.' };
+  if (a.data.pid && !S.players[a.data.pid]) { S.approvals = S.approvals.filter((x) => x.id !== id); return { msg: 'Ce joueur a quitté le circuit professionnel.' }; }
   const optDef = a.options.find((o) => o.k === opt);
   if (optDef?.ap && !spendAP(S, optDef.ap)) return { msg: 'Pas assez de points d\'action cette semaine.', keep: true };
   const res = HANDLERS[a.type]?.(S, a, opt) || {};
@@ -572,13 +573,16 @@ function newSeason(S) {
   const counts = {};
   for (const p of Object.values(S.players)) if (p.club) counts[p.club] = (counts[p.club] || 0) + 1;
   for (const c of Object.values(S.clubs)) {
-    const need = (leagueById[c.lg].sport === 'foot' ? 18 : 12) - (counts[c.id] || 0);
+    const need = (leagueById[c.lg].squad || (leagueById[c.lg].sport === 'foot' ? 18 : 12)) - (counts[c.id] || 0);
     for (let i = 0; i < need; i++) genYouth(S, c.lg, c.id);
   }
   // Les joueurs libres sans perspective quittent le circuit professionnel
   for (const p of Object.values(S.players)) {
     if (!p.club && !p.college && p.ag !== 'P' && !S.pitches.some((x) => x.pid === p.id) && (p.age >= 24 || p.pot < 50) && p.ab < 62) { delete S.players[p.id]; delete S.known[p.id]; }
   }
+  S.pitches = S.pitches.filter((x) => S.players[x.pid]);
+  S.scoutRequests = (S.scoutRequests || []).filter((r) => S.players[r.pid]);
+  S.approvals = S.approvals.filter((a) => !a.data.pid || S.players[a.data.pid]);
   for (let i = 0; i < 25; i++) genCollegeProspect(S);
   // Nouveaux jeunes sans club (vivier)
   for (let i = 0; i < 20; i++) { const lg = pick(['AFR', 'FRA2', 'AFR', 'BAFR', 'POR']); const p = genYouth(S, lg, null); p.club = null; p.sal = 0; }
@@ -860,7 +864,7 @@ function runDraft(S) {
     p.college = false;
     if (p.ag === 'P') { addNews(S, `🏀 DRAFT : ${p.n} est sélectionné en ${i + 1}${i ? 'e' : 're'} position par ${team.name} ! Contrat rookie de ${money(sal)}/an.`, 'good', p.id); S.agency.rep.bask = clamp(S.agency.rep.bask + (32 - i) / 10, 0, 99); }
   });
-  addNews(S, `🏀 La draft de la Ligue Pro Américaine a eu lieu : ${prospects[0]?.n} est le premier choix.`, 'info');
+  addNews(S, `🏀 La draft NBA a eu lieu : ${prospects[0]?.n} est le premier choix.`, 'info');
   // Les non-draftés quittent l'université
   for (const p of Object.values(S.players)) if (p.college && p.age >= 22) p.college = false;
 }
@@ -1119,7 +1123,7 @@ export function last12Revenue(S) {
 
 function estRevenue(S, list) {
   const growth = 1 + Math.max(0, S.week) / 52 * 0.08; // les grandes agences grandissent aussi
-  return growth * sum(list, (p) => (p.sal || 0) * (p.sp === 'foot' ? (p.sal > 200000 ? 0.03 : 0.05) : 0.04) + (p.sp === 'foot' ? p.val * 0.02 : 0) + (p.fame > 64 ? 15000 * Math.exp((p.fame - 64) / 6.5) * 0.15 : 0));
+  return growth * sum(list, (p) => (p.sal || 0) * (p.sp === 'foot' ? (p.sal > 200000 ? 0.03 : 0.05) : 0.04) + (p.sp === 'foot' ? p.val * 0.012 : 0) + (p.fame > 64 ? 15000 * Math.exp((p.fame - 64) / 6.5) * 0.15 : 0));
 }
 
 export function computeRankings(S) {

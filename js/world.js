@@ -37,7 +37,7 @@ export function marketValue(p, S) {
   const formF = 1 + p.form / 40;
   if (p.sp === 'foot') {
     const lgF = lg ? 0.7 + lg.wealth * 0.25 : 0.6;
-    let v = 90000 * Math.exp((p.ab - 50) / 7.2) * ageF * formF * lgF;
+    let v = 250000 * Math.exp((p.ab - 50) / 6.5) * ageF * formF * lgF;
     if (p.inj > 8) v *= 0.8;
     return Math.max(10000, Math.round(v / 1000) * 1000);
   }
@@ -77,25 +77,37 @@ function genPlayer(S, sport, lg, clubId, levelCenter, opts = {}) {
   return p;
 }
 
+function realPlayer(S, str, lg, clubId) {
+  const [n, pos, by, nat, abS] = str.split('|').map((x) => x.trim());
+  const ab = Number(abS);
+  if (!n || !ab) return null; // niveau 0 = joueur parti ailleurs (doublon ignoré)
+  const age = clamp(2026 - Number(by), 16, 42);
+  const growth = age < 24 ? Math.round((24 - age) * rand(0.8, 1.8) + rand(0, 4)) : age < 27 ? randi(0, 2) : 0;
+  const p = genPlayer(S, lg.sport, lg, clubId, ab, { nat, age });
+  Object.assign(p, { n, pos, ab, pot: clamp(ab + growth, ab, 99), real: true });
+  p.sal = Math.round(expectedSalary(p, lg.id) * rand(0.85, 1.2) / 1000) * 1000;
+  p.val = marketValue(p, S);
+  return p;
+}
+
 export function generateWorld(S) {
   S.clubs = {}; S.players = {};
   for (const lg of LEAGUES) {
-    const suffixes = lg.sport === 'foot' ? CLUB_SUFFIX_FOOT : CLUB_SUFFIX_BASK;
-    const cities = shuffle(lg.cities).slice(0, lg.clubs);
-    cities.forEach((city, i) => {
-      const suf = suffixes[(i + randi(0, suffixes.length)) % suffixes.length];
-      const name = lg.sport === 'foot'
-        ? (['FC', 'AS', 'Stade', 'Real', 'Racing', 'Olympique', 'Inter', 'Dynamo', 'Sporting', 'Étoile'].includes(suf) ? `${suf} ${city}` : `${city} ${suf}`)
-        : `${city} ${suf}`;
-      const rep = clamp(Math.round(lg.level + (lg.clubs / 2 - i) * 2 + gauss() * 3), 20, 99);
+    for (const [name, rep, roster] of lg.clubs) {
       const id = nextId(S, 'c');
       S.clubs[id] = { id, name, lg: lg.id, rep, rel: 0 };
-      const squad = lg.sport === 'foot' ? 18 : 12;
-      for (let k = 0; k < squad; k++) {
-        const p = genPlayer(S, lg.sport, lg, id, lg.level + (rep - lg.level) * 0.6);
+      let count = 0;
+      for (const str of (roster || '').split(';').filter(Boolean)) {
+        const p = realPlayer(S, str, lg, id);
+        if (p) { S.players[p.id] = p; count++; }
+      }
+      // Compléter l'effectif avec des joueurs générés (remplaçants, jeunes)
+      const level = lg.level + (rep - lg.level) * 0.6 - 4;
+      for (let k = count; k < (lg.squad || (lg.sport === 'foot' ? 18 : 12)); k++) {
+        const p = genPlayer(S, lg.sport, lg, id, level);
         S.players[p.id] = p;
       }
-    });
+    }
   }
   // Agents libres et jeunes sans club (vivier pour la détection)
   for (let k = 0; k < 90; k++) {

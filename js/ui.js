@@ -3,6 +3,7 @@ import { CITIES, SPORTS, DIFFICULTIES, OFFICES, ROLES, ATTRS, POS_LABEL, NAT_FLA
 import { money, pct, esc, fmtDate, seasonLabel, weekOfYear, monthKey, fmtMonthShort, fmtMonthKey, sum, clamp, setCurrency } from './util.js';
 import { newGame, leagueById, staffSkill, expectedSalary } from './world.js';
 import * as E from './engine.js';
+import { PHOTOS } from './photos.js';
 
 let S = null;
 let slot = 1;
@@ -10,6 +11,23 @@ let nav = { tab: 'dash', stack: [] };
 let setup = null;
 const F = { cSport: 'all', cSort: 'ab', sSport: null, sLeague: '', sAge: 40, sFree: false, sQ: '', sSort: 'val', rank: 'rev', hire: 'all' };
 const app = () => document.getElementById('app');
+export const ACCENTS = {
+  emeraude: { name: 'Émeraude', d: ['#10b981', '#34d399'], l: '#047857' },
+  bleu: { name: 'Bleu roi', d: ['#3b82f6', '#60a5fa'], l: '#1d4ed8' },
+  rouge: { name: 'Rouge', d: ['#ef4444', '#f87171'], l: '#b91c1c' },
+  violet: { name: 'Violet', d: ['#8b5cf6', '#a78bfa'], l: '#6d28d9' },
+  orange: { name: 'Orange', d: ['#f97316', '#fb923c'], l: '#c2410c' },
+  cyan: { name: 'Cyan', d: ['#06b6d4', '#22d3ee'], l: '#0e7490' },
+  blanc: { name: 'Blanc / argent', d: ['#e5e7eb', '#f9fafb'], l: '#374151' },
+};
+function applyAccent(key) {
+  const a = ACCENTS[key] || ACCENTS.emeraude;
+  const r = document.documentElement.style;
+  const light = document.documentElement.classList.contains('light');
+  r.setProperty('--gold', light ? a.l : a.d[0]);
+  r.setProperty('--gold2', light ? a.l : a.d[1]);
+  r.setProperty('--on-acc', light ? '#ffffff' : '#06110c');
+}
 
 // ---------- Sauvegarde ----------
 const KEY = (n) => `bigboss_save_${n}`;
@@ -34,6 +52,9 @@ function slotMeta(n) {
 }
 
 // ---------- Helpers de rendu ----------
+const photo = (k) => (PHOTOS[k] ? `img/${k}.jpg` : null);
+const thumb = (k, fallback) => (photo(k) ? `<img class="thumb" src="${photo(k)}" alt="" loading="lazy">` : `<div class="av">${fallback}</div>`);
+const banner = (k, inner, h = 170) => (photo(k) ? `<div class="banner" style="height:${h}px;background-image:linear-gradient(180deg,rgba(8,14,26,.15),rgba(8,14,26,.88)),url(${photo(k)})">${inner}</div>` : `<div class="banner plain" style="height:${h}px">${inner}</div>`);
 const flag = (n) => NAT_FLAG[n] || '🏳️';
 const lvlCls = (v) => (v >= 80 ? 'a' : v >= 68 ? 'b' : v >= 55 ? 'c' : '');
 const lvl = (v, label) => `<span class="lvl ${lvlCls(v)}">${label ?? v}</span>`;
@@ -85,6 +106,7 @@ function confirmSheet(title, text, act, a, label = 'Confirmer', cls = 'primary')
 export function render() {
   if (S) setCurrency(S.settings.currency);
   document.documentElement.classList.toggle('light', S?.settings.theme === 'light');
+  applyAccent(S?.settings.accent);
   if (!S) { app().innerHTML = setup ? viewSetup() : viewTitle(); return; }
   if (S.gameOver) { app().innerHTML = viewGameOver(); return; }
   const top = nav.stack[nav.stack.length - 1];
@@ -106,7 +128,7 @@ export function render() {
 // ---------- Écran titre & création ----------
 function viewTitle() {
   const metas = [1, 2, 3].map((n) => ({ n, m: slotMeta(n) }));
-  return `<div class="title">
+  return `<div class="title" ${photo('hero') ? `style="background-image:linear-gradient(180deg,rgba(8,14,26,.55),rgba(8,14,26,.97) 62%),url(${photo('hero')});background-size:cover;background-position:center top"` : ''}>
     <div class="tag">JEU DE GESTION D'AGENCE SPORTIVE</div>
     <div class="rule"></div>
     <h1>Mandat<br><span style="color:var(--gold2)">Sports Agency Empire</span></h1>
@@ -120,12 +142,12 @@ function viewTitle() {
     <div class="btns" style="flex-direction:column">
       ${btn('➕ Nouvelle agence', 'newGame', '', 'primary block')}
     </div>
-    <p class="small muted" style="margin-top:22px">Football et basket disponibles · 50 agences rivales · Joueurs et clubs fictifs · Hors ligne, sauvegarde automatique.</p>
+    <p class="small muted" style="margin-top:22px">Football et basket · Premier League, LaLiga, Serie A, Bundesliga, Ligue 1, NBA, EuroLeague… · 50 agences rivales · Hors ligne, sauvegarde automatique.</p>
   </div>`;
 }
 
 const ICONS = ['🦁', '🦅', '👑', '⭐', '🐆', '🔱', '⚡', '💎', '🛡️', '🏆', '🌍', '🔥', '🐺', '🦈', '🌟', '🎯'];
-const COLORS = ['#d4a72c', '#1f6feb', '#2ea043', '#c0392b', '#8e44ad', '#16a085', '#e67e22', '#2c3e50', '#e84393', '#0a0a0a'];
+const COLORS = ['#10b981', '#1f6feb', '#c0392b', '#8e44ad', '#16a085', '#e67e22', '#2c3e50', '#e84393', '#0a0a0a', '#7f1d1d'];
 
 function viewSetup() {
   const st = setup.step;
@@ -141,14 +163,14 @@ function viewSetup() {
       <label class="f">Couleur</label><div class="colors">${COLORS.map((c) => `<button class="${setup.color === c ? 'on' : ''}" style="background:${c}" data-act="sColor" data-a="${c}"></button>`).join('')}</div>`;
   } else if (st === 1) {
     body = `<h2 style="margin:6px 0 10px">Ville du siège social</h2><div class="opts">${CITIES.map((c) => `
-      <button class="opt ${setup.city === c.id ? 'on' : ''}" data-act="sCity" data-a="${c.id}">
-        <b>${c.name} <span class="muted small">· ${c.country}</span></b>
+      <button class="opt ${setup.city === c.id ? 'on' : ''} ${photo('city_' + c.id) ? 'has-img' : ''}" data-act="sCity" data-a="${c.id}">
+        ${photo('city_' + c.id) ? `<img src="${photo('city_' + c.id)}" alt="" loading="lazy">` : ''}<b>${c.name} <span class="muted small">· ${c.country}</span></b>
         <small>${c.blurb}<br>Loyers ×${c.rent} · Salaires ×${c.salary} · Impôt ${pct(c.tax)} · Marchés : ${c.markets.map((m) => leagueById[m].name).join(', ')}</small>
       </button>`).join('')}</div>`;
   } else if (st === 2) {
     body = `<h2 style="margin:6px 0 10px">Première division</h2><p class="muted small">Un seul sport au départ. Les autres s'ouvrent plus tard.</p><div class="opts">${Object.values(SPORTS).map((s) => `
-      <button class="opt ${setup.sport === s.id ? 'on' : ''}" data-act="sSport" data-a="${s.id}" ${s.available ? '' : 'disabled style="opacity:.45"'}>
-        <b>${s.icon} ${s.name}</b><small>${s.available ? (s.id === 'foot' ? 'Mercato été/hiver, transferts avec indemnités, commissions plafonnées à 3-5 %.' : 'Draft en juin, agence libre en juillet, contrats énormes, commission plafonnée à 4 %.') : `Arrive en phase ${s.phase}`}</small>
+      <button class="opt ${setup.sport === s.id ? 'on' : ''} ${photo(s.id) ? 'has-img' : ''}" data-act="sSport" data-a="${s.id}" ${s.available ? '' : 'disabled style="opacity:.45"'}>
+        ${photo(s.id) ? `<img src="${photo(s.id)}" alt="" loading="lazy">` : ''}<b>${s.icon} ${s.name}</b><small>${s.available ? (s.id === 'foot' ? 'Mercato été/hiver, transferts avec indemnités, commissions plafonnées à 3-5 %.' : 'Draft en juin, agence libre en juillet, contrats énormes, commission plafonnée à 4 %.') : `Arrive en phase ${s.phase}`}</small>
       </button>`).join('')}</div>`;
   } else if (st === 3) {
     body = `<h2 style="margin:6px 0 10px">Capital de départ</h2><div class="opts">${Object.entries(DIFFICULTIES).map(([k, d]) => `
@@ -200,6 +222,7 @@ const VIEWS = {
     let html = '';
     if (S.week < 3 && S.tutorial) html += `<div class="tip"><b>Bienvenue, big boss.</b> Vos recruteurs vont envoyer des rapports dans <b>Approbations</b>. Validez ceux qui vous plaisent : un agent part démarcher le joueur. Les commissions tombent chaque mois. Gardez un œil sur la trésorerie !<br><button class="link" data-act="hideTip">Compris</button></div>`;
     if (S.agency.cash < 0) html += `<div class="tip" style="border-color:var(--bad);background:rgba(239,93,93,.1)"><b style="color:var(--bad)">Trésorerie négative.</b> Sous -150 k€ pendant 12 semaines, la banque ferme l'agence${S.debtWeeks ? ` (semaine ${S.debtWeeks}/12)` : ''}. Réduisez le staff ou les locaux, baissez votre salaire, ou placez des clients sur le marché.</div>`;
+    html += banner('office' + S.agency.office, `<div class="bn-t"><b>${esc(S.agency.name)}</b><span>${E.office(S).name} · ${esc(E.city(S).name)}</span></div>`, 150);
     html += `<div class="kpis">
       <div class="kpi"><small>Trésorerie</small><b class="${S.agency.cash < 0 ? 'neg' : ''}">${money(S.agency.cash)}</b><span class="muted">${E.office(S).name}</span></div>
       <div class="kpi"><small>Encaissé ce mois</small><b>${money(inc)}</b><span class="muted">12 mois : ${money(E.last12Revenue(S))}</span></div>
@@ -284,7 +307,7 @@ const VIEWS = {
   perso() {
     const b = S.boss;
     const itemsVal = sum(b.items, (i) => i.value);
-    let html = `<div class="card"><div class="row"><span style="font-size:40px">🕶️</span><div class="grow"><b>${esc(b.name)}</b><div class="small muted">PDG et fondateur · ${pct(S.agency.owner)} des parts</div></div></div>
+    let html = banner(b.items.length ? b.items[b.items.length - 1].id : 'weekend', `<div class="bn-t"><b>La vie du big boss</b><span>${b.items.length ? 'Votre dernier achat' : 'Profitez de votre réussite'}</span></div>`, 140) + `<div class="card"><div class="row"><span style="font-size:40px">🕶️</span><div class="grow"><b>${esc(b.name)}</b><div class="small muted">PDG et fondateur · ${pct(S.agency.owner)} des parts</div></div></div>
       <div class="grid2" style="margin-top:12px">
         <div class="kv"><small>Patrimoine liquide</small><b>${money(b.cash)}</b></div>
         <div class="kv"><small>Biens</small><b>${money(itemsVal)}</b></div>
@@ -297,14 +320,14 @@ const VIEWS = {
       <input type="range" min="0" max="60000" step="500" value="${b.salary}" data-in="bossSalary">
       <div class="small muted">Net après impôts : ${money(b.salary * 0.72)}/mois. Payé par l'agence chaque mois. Un salaire très élevé quand l'agence perd de l'argent inquiétera les futurs investisseurs.</div></div>`;
     html += sec('Vacances');
-    html += `<div class="list">${VACATIONS.map((v) => `<div class="item static"><div class="av">🌴</div><div class="t"><b>${v.name}</b><small>${v.weeks} sem. · +${v.energy} énergie · ${money(v.price)}</small></div>${btn('Partir', 'vacation', v.id, '', b.vacation > 0 || b.cash < v.price)}</div>`).join('')}</div>
+    html += `<div class="list">${VACATIONS.map((v) => `<div class="item static">${thumb(v.id, '🌴')}<div class="t"><b>${v.name}</b><small>${v.weeks} sem. · +${v.energy} énergie · ${money(v.price)}</small></div>${btn('Partir', 'vacation', v.id, '', b.vacation > 0 || b.cash < v.price)}</div>`).join('')}</div>
       <div class="small muted" style="margin:-4px 4px 10px">Pendant vos vacances, vous n'avez aucun point d'action et les problèmes éclatent plus facilement.</div>`;
     if (b.items.length) {
       html += sec('Vos biens');
-      html += `<div class="list">${b.items.map((it, i) => { const d = PURCHASES.find((x) => x.id === it.id); return `<div class="item static"><div class="av">${d.icon}</div><div class="t"><b>${d.name}</b><small>Valeur ${money(it.value)} · image +${d.image}</small></div>${btn('Vendre', 'sell', String(i), 'ghost')}</div>`; }).join('')}</div>`;
+      html += `<div class="list">${b.items.map((it, i) => { const d = PURCHASES.find((x) => x.id === it.id); return `<div class="item static">${thumb(d.id, d.icon)}<div class="t"><b>${d.name}</b><small>Valeur ${money(it.value)} · image +${d.image}</small></div>${btn('Vendre', 'sell', String(i), 'ghost')}</div>`; }).join('')}</div>`;
     }
     html += sec('Achats');
-    html += `<div class="list">${PURCHASES.map((it) => `<div class="item static"><div class="av">${it.icon}</div><div class="t"><b>${it.name}</b><small>${money(it.price)} · image +${it.image} · ${it.appreciate >= 0 ? `prend ${pct(it.appreciate)}/an` : `perd ${pct(-it.appreciate)}/an`}</small></div>${btn('Acheter', 'buy', it.id, '', b.cash < it.price)}</div>`).join('')}</div>`;
+    html += `<div class="list">${PURCHASES.map((it) => `<div class="item static">${thumb(it.id, it.icon)}<div class="t"><b>${it.name}</b><small>${money(it.price)} · image +${it.image} · ${it.appreciate >= 0 ? `prend ${pct(it.appreciate)}/an` : `perd ${pct(-it.appreciate)}/an`}</small></div>${btn('Acheter', 'buy', it.id, '', b.cash < it.price)}</div>`).join('')}</div>`;
     return html;
   },
 
@@ -319,7 +342,7 @@ const VIEWS = {
     const k = knownLabel(p);
     const pitch = S.pitches.find((x) => x.pid === pid);
     const avg = p.st.m ? (p.st.r / p.st.m).toFixed(2) : '—';
-    let html = back() + `<div class="hero"><div class="big">${SPORTS[p.sp].icon}</div><h1>${esc(p.n)}</h1>
+    let html = back() + `<div class="hero">${photo(p.sp) ? `<div class="ph-hero" style="background-image:linear-gradient(180deg,rgba(8,14,26,.1),var(--bg)),url(${photo(p.sp)})"><span class="ini">${esc(p.n.split(' ').map((x) => x[0]).slice(0, 2).join(''))}</span></div>` : `<div class="big">${SPORTS[p.sp].icon}</div>`}<h1>${esc(p.n)}</h1>
       <div class="muted">${flag(p.nat)} ${NAT_LABEL[p.nat] || ''} · ${p.age} ans · ${POS_LABEL[p.pos]}</div>
       <div style="margin-top:6px">${c ? `<span class="pill">${esc(c.name)} · ${esc(lg.name)}</span>` : `<span class="pill bad">${p.college ? 'Université (draft en juin)' : 'Sans club'}</span>`}
       ${mine ? '<span class="pill gold">Client</span>' : p.ag ? `<span class="pill">${esc(S.rivals[p.ag].name)}</span>` : '<span class="pill good">Sans agent</span>'}
@@ -465,17 +488,17 @@ const VIEWS = {
     return back() + sec('Divisions sportives') + `<div class="small muted" style="margin:0 4px 10px">Ouvrir une division coûte 120 k€ et démarre avec une réputation faible. Il faut ensuite des agents et recruteurs licenciés dans ce sport.</div>` +
       `<div class="list">${Object.values(SPORTS).map((s) => {
         const open = S.agency.divisions.includes(s.id);
-        return `<div class="item static"><div class="av">${s.icon}</div><div class="t"><b>${s.name}</b><small>${open ? `Ouverte · ${E.clients(S, s.id).length} clients · réputation ${Math.round(E.agencyRep(S, s.id))}` : s.available ? 'Disponible' : `Arrive en phase ${s.phase}`}</small></div>
+        return `<div class="item static">${thumb(s.id, s.icon)}<div class="t"><b>${s.name}</b><small>${open ? `Ouverte · ${E.clients(S, s.id).length} clients · réputation ${Math.round(E.agencyRep(S, s.id))}` : s.available ? 'Disponible' : `Arrive en phase ${s.phase}`}</small></div>
           ${open ? '<span class="pill good">Ouverte</span>' : s.available ? btn('Ouvrir', 'askDivision', s.id, 'primary') : '<span class="pill">Bientôt</span>'}</div>`;
       }).join('')}</div>` + `<div class="card small muted">${COMMISSION_RULES.foot.note}<br><br>${COMMISSION_RULES.bask.note}</div>`;
   },
 
   offices() {
     const c = E.city(S);
-    return back() + sec(`Locaux à ${c.name}`) + `<div class="list">${OFFICES.map((o) => {
+    return back() + banner('city_' + c.id, `<div class="bn-t"><b>${c.name}</b><span>${c.country}</span></div>`) + sec(`Locaux à ${c.name}`) + `<div class="list">${OFFICES.map((o) => {
       const cur = S.agency.office === o.lvl;
       const rent = Math.round(o.rent * c.rent);
-      return `<div class="item static"><div class="av">${['🏠', '🏬', '🏢', '🏙️', '🗼'][o.lvl - 1]}</div><div class="t"><b>${o.name}</b><small>${o.cap} places · ${money(rent)}/mois · prestige +${o.prestige}<br>${o.desc}</small></div>
+      return `<div class="item static">${thumb('office' + o.lvl, ['🏠', '🏬', '🏢', '🏙️', '🗼'][o.lvl - 1])}<div class="t"><b>${o.name}</b><small>${o.cap} places · ${money(rent)}/mois · prestige +${o.prestige}<br>${o.desc}</small></div>
         ${cur ? '<span class="pill good">Actuel</span>' : btn(o.lvl > S.agency.office ? 'Emménager' : 'Réduire', 'askOffice', String(o.lvl), o.lvl > S.agency.office ? 'primary' : 'ghost')}</div>`;
     }).join('')}</div><div class="small muted" style="margin:0 4px">Déménager coûte deux mois du nouveau loyer. Les bureaux régionaux et l'achat d'immeubles arrivent en phase 3.</div>`;
   },
@@ -517,7 +540,7 @@ const VIEWS = {
     html += `<div class="small muted" style="margin:0 4px 8px">Classement provisoire, calculé en direct. Le palmarès officiel est publié fin décembre. ${S.rankings ? `Dernier classement officiel : ${ord(S.rankings.pos)}.` : ''}</div>`;
     if (F.rank === 'agents') {
       const l = R.agents.slice(0, 20);
-      return html + `<div class="list">${l.map((a, i) => `<div class="item static" ${a.me ? 'style="background:rgba(212,167,44,.12)"' : ''}><div class="av"><b>${i + 1}</b></div><div class="t"><b>${esc(a.name)}</b><small>${esc(a.agency)}</small></div><div class="r"><b>${money(a.v)}</b></div></div>`).join('')}</div>`;
+      return html + `<div class="list">${l.map((a, i) => `<div class="item static" ${a.me ? 'class="me-row"' : ''}><div class="av"><b>${i + 1}</b></div><div class="t"><b>${esc(a.name)}</b><small>${esc(a.agency)}</small></div><div class="r"><b>${money(a.v)}</b></div></div>`).join('')}</div>`;
     }
     const list = R[F.rank];
     const fmt = (r) => (F.rank === 'clients' || F.rank === 'stars' ? String(r[F.rank]) : money(r[F.rank]));
@@ -555,6 +578,9 @@ const VIEWS = {
       <div class="small muted" style="margin-top:8px">Un taux élevé rapporte plus mais rend le démarchage plus difficile. Il s'applique aux nouveaux mandats.</div></div>`;
   },
 
+  credits() {
+    return back() + sec('Crédits photos') + `<div class="small muted" style="margin:0 4px 10px">Photos sous licence libre (Wikimedia Commons, via Openverse). Merci à leurs auteurs.</div><div class="list">${Object.entries(PHOTOS).map(([k, c]) => `<a class="item" href="${esc(c.page)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${thumb(k, '📷')}<div class="t"><b>${esc(c.title || k)}</b><small>${esc(c.author)} · ${esc(c.license)}</small></div></a>`).join('')}</div>`;
+  },
   investors() {
     const inv = S.agency.investor;
     return back() + sec('Actionnariat') + `<div class="card"><div class="row"><div class="grow">🕶️ ${esc(S.boss.name)}</div><b>${pct(S.agency.owner)}</b></div>${bar(S.agency.owner * 100)}
@@ -565,16 +591,18 @@ const VIEWS = {
   settings() {
     return back() + sec('Affichage') + `<div class="card">
       <label class="f">Thème</label><select data-in="theme"><option value="dark" ${S.settings.theme === 'dark' ? 'selected' : ''}>Sombre</option><option value="light" ${S.settings.theme === 'light' ? 'selected' : ''}>Clair</option></select>
+      <label class="f">Couleur de l'interface</label><div class="colors">${Object.entries(ACCENTS).map(([k, a]) => `<button title="${a.name}" class="${(S.settings.accent || 'emeraude') === k ? 'on' : ''}" style="background:${a.d[0]}" data-act="accent" data-a="${k}"></button>`).join('')}</div>
       <label class="f">Monnaie</label><select data-in="currency">${Object.entries(CURRENCIES).map(([k, c]) => `<option value="${k}" ${S.settings.currency === k ? 'selected' : ''}>${c.name} (${c.symbol})</option>`).join('')}</select>
     </div>` + sec('Sauvegarde') + `<div class="card"><div class="small muted">Sauvegarde automatique chaque semaine (emplacement ${slot}).</div>
       <div class="btns">${btn('💾 Sauvegarder', 'saveNow', '', 'primary')}${btn('📤 Exporter', 'export')}${btn('📋 Copier', 'copySave')}${btn('📥 Importer', 'import')}</div>
       <div class="btns">${btn('Menu principal', 'quit', '', 'ghost')}${btn('Supprimer la partie', 'askDelete', '', 'danger')}</div></div>
-      <div class="small muted" style="margin:10px 4px">Mandat : Sports Agency Empire · Phase 1 (socle). Joueurs, clubs et agences fictifs. Règles de commission inspirées des règlements FIFA (2023) et du syndicat des joueurs NBA.</div>`;
+      <div class="btns">${btn('📷 Crédits photos', 'push', 'credits', 'ghost')}</div>
+      <div class="small muted" style="margin:10px 4px">Mandat : Sports Agency Empire · Phase 1 (socle). Clubs et joueurs réels (effectifs de référence 2025-26, complétés par des joueurs générés), agences rivales fictives. Règles de commission inspirées des règlements FIFA (2023) et du syndicat des joueurs NBA.</div>`;
   },
 };
 
 function rankRow(r, i, fmt) {
-  return `<div class="item static" ${r.me ? 'style="background:rgba(212,167,44,.14)"' : ''}><div class="av"><b>${i + 1}</b></div><div class="t"><b>${esc(r.name)}${r.me ? ' (vous)' : ''}</b><small>${r.clients} clients · ${r.stars} star(s)</small></div><div class="r"><b>${fmt(r)}</b></div></div>`;
+  return `<div class="item static" ${r.me ? 'class="me-row"' : ''}><div class="av"><b>${i + 1}</b></div><div class="t"><b>${esc(r.name)}${r.me ? ' (vous)' : ''}</b><small>${r.clients} clients · ${r.stars} star(s)</small></div><div class="r"><b>${fmt(r)}</b></div></div>`;
 }
 function rateRow(label, key, v, min, max, note) {
   return `<label class="f">${label} : <b style="color:var(--text)">${pct(v, 1)}</b></label><input type="range" min="${min * 1000}" max="${max * 1000}" step="5" value="${Math.round(v * 1000)}" data-in="rate:${key}">${note ? `<div class="small muted">${note}</div>` : ''}`;
@@ -628,7 +656,7 @@ const A = {
     if (!free) { confirmSheet('Emplacements pleins', 'La partie de l\'emplacement 1 sera écrasée.', 'newGameForce', '', 'Écraser', 'danger'); return; }
     A.newGameForce();
   },
-  newGameForce() { closeSheet(); setup = { step: 0, name: '', slogan: 'Des carrières, pas des contrats.', boss: '', icon: '🦁', color: '#d4a72c', city: 'lome', sport: 'foot', difficulty: 'moyen', currency: 'EUR' }; render(); },
+  newGameForce() { closeSheet(); setup = { step: 0, name: '', slogan: 'Des carrières, pas des contrats.', boss: '', icon: '🦁', color: '#10b981', city: 'lome', sport: 'foot', difficulty: 'moyen', currency: 'EUR' }; render(); },
   load(n) { const s = loadSlot(Number(n)); if (!s) return toast('Sauvegarde illisible.'); S = s; slot = Number(n); nav = { tab: 'dash', stack: [] }; render(); },
   sIcon(i) { setup.icon = i; render(); },
   sColor(c) { setup.color = c; render(); },
@@ -744,6 +772,7 @@ const A = {
   askOffice(l) { const o = OFFICES[l - 1]; confirmSheet(`Emménager : ${o.name} ?`, `Coût du déménagement : ${money(o.rent * E.city(S).rent * 2)}. Nouveau loyer : ${money(o.rent * E.city(S).rent)}/mois.`, 'doOffice', l); },
   doOffice(l) { closeSheet(); toast(E.moveOffice(S, Number(l))); render(); },
   buy(id) { toast(E.buyItem(S, id)); render(); },
+  accent(k) { S.settings.accent = k; save(); render(); },
   sell(i) { toast(E.sellItem(S, Number(i))); render(); },
   vacation(id) { toast(E.takeVacation(S, id)); render(); },
 };

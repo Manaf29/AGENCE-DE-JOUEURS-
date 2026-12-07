@@ -1,3 +1,4 @@
+import { REAL_LEAGUES, EXTRA_NATS } from './realdata.js';
 // Données de référence du jeu : noms, villes, ligues, constantes économiques.
 // Tous les joueurs, clubs et agences sont fictifs (seuls les pays et les villes sont réels).
 
@@ -74,10 +75,13 @@ export const NAT_LABEL = {
   SRB: 'Serbie', KSA: 'Arabie saoudite',
 };
 
+const isoFlag = (iso) => iso ? String.fromCodePoint(...[...iso].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65)) : '🏴';
+for (const [code, [label, iso]] of Object.entries(EXTRA_NATS)) NAT_LABEL[code] = label;
 export const NAT_FLAG = {
   FRA: '🇫🇷', TGO: '🇹🇬', CIV: '🇨🇮', SEN: '🇸🇳', NGA: '🇳🇬', GHA: '🇬🇭', CMR: '🇨🇲', ESP: '🇪🇸', ENG: '🏴', ITA: '🇮🇹',
   GER: '🇩🇪', POR: '🇵🇹', BRA: '🇧🇷', USA: '🇺🇸', SRB: '🇷🇸', KSA: '🇸🇦',
 };
+for (const [code, [, iso]] of Object.entries(EXTRA_NATS)) NAT_FLAG[code] = isoFlag(iso);
 
 // Villes possibles pour le siège. rent = multiplicateur de loyer, tax = impôt sur les bénéfices,
 // markets = ligues "proches" (bonus de réputation et de détection), salary = multiplicateur des salaires du staff.
@@ -93,39 +97,8 @@ export const CITIES = [
   { id: 'losangeles', name: 'Los Angeles', country: 'États-Unis', rent: 1.4, salary: 1.3, tax: 0.29, markets: ['LPA', 'USA'], blurb: 'Stars, médias et marques : le paradis du sponsoring.' },
 ];
 
-// level = niveau moyen des joueurs, wealth = multiplicateur de salaires/indemnités
-export const LEAGUES = [
-  // Football
-  { id: 'ENG', sport: 'foot', name: 'Premier Division', country: 'Angleterre', nat: 'ENG', level: 72, wealth: 2.4, clubs: 10,
-    cities: ['Londres', 'Manchester', 'Liverpool', 'Birmingham', 'Newcastle', 'Leeds', 'Brighton', 'Southampton', 'Nottingham', 'Bristol'] },
-  { id: 'ESP', sport: 'foot', name: 'Liga Primera', country: 'Espagne', nat: 'ESP', level: 70, wealth: 1.5, clubs: 10,
-    cities: ['Madrid', 'Barcelone', 'Séville', 'Valence', 'Bilbao', 'Saint-Sébastien', 'Vigo', 'Malaga', 'Saragosse', 'Grenade'] },
-  { id: 'ITA', sport: 'foot', name: 'Serie Prima', country: 'Italie', nat: 'ITA', level: 69, wealth: 1.3, clubs: 10,
-    cities: ['Milan', 'Turin', 'Rome', 'Naples', 'Florence', 'Bergame', 'Bologne', 'Gênes', 'Vérone', 'Udine'] },
-  { id: 'GER', sport: 'foot', name: 'Bundesliga Eins', country: 'Allemagne', nat: 'GER', level: 69, wealth: 1.3, clubs: 10,
-    cities: ['Munich', 'Dortmund', 'Leipzig', 'Leverkusen', 'Francfort', 'Stuttgart', 'Berlin', 'Fribourg', 'Brême', 'Hambourg'] },
-  { id: 'FRA', sport: 'foot', name: 'Ligue Élite', country: 'France', nat: 'FRA', level: 66, wealth: 1.0, clubs: 10,
-    cities: ['Paris', 'Marseille', 'Lyon', 'Monaco', 'Lille', 'Rennes', 'Nice', 'Lens', 'Nantes', 'Strasbourg'] },
-  { id: 'POR', sport: 'foot', name: 'Primeira Liga', country: 'Portugal', nat: 'POR', level: 62, wealth: 0.55, clubs: 8,
-    cities: ['Lisbonne', 'Porto', 'Braga', 'Guimarães', 'Coimbra', 'Faro', 'Setúbal', 'Funchal'] },
-  { id: 'KSA', sport: 'foot', name: 'Pro League Saoudienne', country: 'Arabie saoudite', nat: 'KSA', level: 62, wealth: 1.8, clubs: 8,
-    cities: ['Riyad', 'Djeddah', 'Dammam', 'La Mecque', 'Médine', 'Abha', 'Taïf', 'Buraydah'] },
-  { id: 'USA', sport: 'foot', name: 'Soccer League US', country: 'États-Unis', nat: 'USA', level: 58, wealth: 0.6, clubs: 8,
-    cities: ['Los Angeles', 'Miami', 'Atlanta', 'Seattle', 'New York', 'Columbus', 'Austin', 'Philadelphie'] },
-  { id: 'FRA2', sport: 'foot', name: 'Ligue Deux', country: 'France', nat: 'FRA', level: 55, wealth: 0.22, clubs: 8,
-    cities: ['Bordeaux', 'Saint-Étienne', 'Caen', 'Metz', 'Grenoble', 'Amiens', 'Guingamp', 'Bastia'] },
-  { id: 'AFR', sport: 'foot', name: 'Super Ligue Afrique de l\'Ouest', country: 'Afrique de l\'Ouest', nat: 'AFR', level: 47, wealth: 0.05, clubs: 10,
-    cities: ['Lomé', 'Abidjan', 'Dakar', 'Lagos', 'Accra', 'Douala', 'Kumasi', 'Bamako', 'Kara', 'Thiès'] },
-  // Basket
-  { id: 'LPA', sport: 'bask', name: 'Ligue Pro Américaine', country: 'États-Unis', nat: 'USA', level: 70, wealth: 1.0, clubs: 16,
-    cities: ['New York', 'Los Angeles', 'Chicago', 'Boston', 'Miami', 'Dallas', 'Denver', 'Phoenix', 'Atlanta', 'Houston', 'Seattle', 'Oakland', 'Detroit', 'Toronto', 'Orlando', 'Memphis'] },
-  { id: 'BEUR', sport: 'bask', name: 'Euro Ligue', country: 'Europe', nat: 'EUR', level: 60, wealth: 0.13, clubs: 10,
-    cities: ['Madrid', 'Barcelone', 'Istanbul', 'Athènes', 'Le Pirée', 'Belgrade', 'Milan', 'Kaunas', 'Tel-Aviv', 'Munich'] },
-  { id: 'BFRA', sport: 'bask', name: 'Basket Élite France', country: 'France', nat: 'FRA', level: 52, wealth: 0.05, clubs: 8,
-    cities: ['Villeurbanne', 'Monaco', 'Paris', 'Strasbourg', 'Limoges', 'Bourg', 'Dijon', 'Nanterre'] },
-  { id: 'BAFR', sport: 'bask', name: 'Ligue Africaine de Basket', country: 'Afrique', nat: 'AFR', level: 44, wealth: 0.02, clubs: 8,
-    cities: ['Dakar', 'Lagos', 'Abidjan', 'Lomé', 'Le Caire', 'Kigali', 'Luanda', 'Yaoundé'] },
-];
+// Ligues réelles (voir realdata.js). level = niveau moyen, wealth = multiplicateur de salaires/indemnités
+export const LEAGUES = REAL_LEAGUES;
 
 export const CLUB_SUFFIX_FOOT = ['FC', 'Athletic', 'United', 'Sporting', 'Racing', 'Olympique', 'AS', 'Stade', 'Real', 'Inter', 'Dynamo', 'City', 'Étoile'];
 export const CLUB_SUFFIX_BASK = ['Titans', 'Falcons', 'Royals', 'Storm', 'Kings', 'Wolves', 'Comets', 'Hawks', 'Giants', 'Blaze', 'Lions', 'Knights', 'Thunder', 'Pumas', 'Sharks', 'Rockets'];
@@ -151,11 +124,11 @@ export const SPORTS = {
 
 // Règles de commission inspirées des règlements réels (FIFA FFAR 2023, NBPA, usages du sponsoring).
 export const COMMISSION_RULES = {
-  foot: { salaryDefault: 0.05, salaryCap: 0.05, salaryCapRich: 0.03, richThreshold: 200000, transferDefault: 0.08, transferCap: 0.10,
+  foot: { salaryDefault: 0.05, salaryCap: 0.05, salaryCapRich: 0.03, richThreshold: 200000, transferDefault: 0.05, transferCap: 0.10,
     note: 'Inspiré du règlement FIFA des agents (2023) : 3 % de la rémunération du joueur (5 % s\'il gagne moins de 200 000 $/an), jusqu\'à 10 % de l\'indemnité quand l\'agence représente aussi le club vendeur. Mandat de 2 ans maximum.' ,
     mandateMaxYears: 2 },
   bask: { salaryDefault: 0.04, salaryCap: 0.04, transferDefault: 0, transferCap: 0,
-    note: 'Inspiré du règlement du syndicat des joueurs NBA : commission plafonnée à 4 % du contrat de jeu. Pas d\'indemnités de transfert en Ligue Pro Américaine.',
+    note: 'Inspiré du règlement du syndicat des joueurs NBA : commission plafonnée à 4 % du contrat de jeu. Pas d\'indemnités de transfert en NBA.',
     mandateMaxYears: 3 },
   sponsor: { default: 0.15, min: 0.10, max: 0.20,
     note: 'Le sponsoring n\'est pas plafonné par les fédérations : 10 à 20 % selon les usages. C\'est la vraie source d\'argent de l\'agence.' },

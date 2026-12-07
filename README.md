@@ -15,7 +15,9 @@ python3 -m http.server 8000
 # puis ouvrir http://localhost:8000 sur le téléphone ou le navigateur
 ```
 
-Sur mobile, « Ajouter à l'écran d'accueil » installe le jeu et le rend jouable hors ligne.
+Sur mobile, ouvrir l'adresse du jeu puis « Ajouter à l'écran d'accueil » (Safari : bouton Partager ; Chrome : menu ⋮ › Installer l'application). Le jeu s'ouvre alors en plein écran comme une application et fonctionne hors ligne.
+
+Pour l'héberger gratuitement : GitHub › Settings › Pages › Deploy from a branch, ou Railway (le dépôt est un site statique : `index.html` à la racine).
 Les parties sont sauvegardées automatiquement dans le navigateur (3 emplacements, export/import JSON).
 
 ## Ce que contient la phase 1
@@ -23,7 +25,7 @@ Les parties sont sauvegardées automatiquement dans le navigateur (3 emplacement
 | Domaine | Contenu |
 |---|---|
 | Création d'agence | Nom, slogan, logo, couleur, 9 villes de siège (Lomé, Abidjan, Dakar, Lagos, Paris, Londres, Madrid, New York, Los Angeles) avec loyers, salaires, impôts et marchés proches, 3 niveaux de capital |
-| Monde | 14 championnats fictifs (10 de football, 4 de basket), ~120 clubs, ~2 300 joueurs générés, prospects universitaires, 50 agences rivales |
+| Monde | Vrais championnats et clubs : Premier League, LaLiga, Serie A, Bundesliga, Ligue 1, Liga Portugal, Saudi Pro League, MLS, Ligue 2, grands clubs africains ; NBA (30 franchises), EuroLeague, Betclic Élite, BAL. 210 clubs, ~1 300 vrais joueurs (effectifs de référence 2025-26) complétés par des joueurs générés, 50 agences rivales fictives |
 | Staff | Agents, recruteurs, analystes, secrétaires, directeurs de division ; 7 attributs ; moral ; contrats (salaire fixe + part des commissions, clause de non-sollicitation) ; licences par sport ; petites annonces, chasseur de têtes, entretiens |
 | Circuit de signature | Détection → rapport (précision selon le recruteur et les analystes) → approbation du big boss → démarchage (chance affichée) → mandat |
 | Délégation | Seuils d'autorisation réglables : démarchages, transferts, prolongations, sponsors |
@@ -43,13 +45,15 @@ Les parties sont sauvegardées automatiquement dans le navigateur (3 emplacement
 - **Brouillard sur les compétences** : le niveau d'un joueur est inconnu tant qu'il n'a pas été supervisé ; la fourchette se resserre avec de bons recruteurs, des analystes et des suivis.
 - **Décisions par défaut** : chaque dossier a une échéance ; s'il n'est pas traité, une décision par défaut s'applique (utile en délégation et pendant les vacances).
 - **Aucun achat intégré, 100 % en français, hors ligne** : les critiques des jeux d'agent existants portent surtout sur la monétisation, les traductions et des transferts irréalistes.
-- **Joueurs, clubs et agences fictifs** : pas de problème de droits ; les pays et villes sont réels.
+- **Vrais joueurs et vrais clubs**, pour un usage personnel. Les effectifs viennent de la saison 2025-26 et peuvent manquer les derniers transferts : ils se corrigent dans `js/realdata.js` (une ligne par club, format `Nom|poste|année|nationalité|niveau`).
+- **Vraies photos** sous licence libre (Wikimedia Commons via Openverse), créditées dans Paramètres › Crédits photos.
+- **Couleur de l'interface au choix** (émeraude par défaut, bleu, rouge, violet, orange, cyan, argent).
 
 ## Points à confirmer (repris du cahier des charges)
 
 - Nom définitif : « Mandat : Sports Agency Empire » est utilisé provisoirement.
 - Plateforme : web app installable choisie pour la phase 1 ; un empaquetage Android/iPhone (Capacitor) est possible ensuite sans réécrire le jeu.
-- Vrais noms : non utilisés (un éditeur de données est prévu en phase 4).
+- Vrais noms : utilisés (usage personnel). Un éditeur de données dans le jeu est prévu en phase 4.
 
 ## Suite de la feuille de route
 
