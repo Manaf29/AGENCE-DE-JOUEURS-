@@ -308,7 +308,7 @@ export function genStaff(S, role, quality = 9, opts = {}) {
   const q = quality;
   const s = {
     id: nextId(S, 's'), n: makeName(nat), nat, role, age: randi(24, 58),
-    a: { neg: attr(q), net: attr(q), det: attr(q), rig: attr(q), rel: attr(q), amb: attr(10), loy: attr(11) },
+    a: { neg: attr(q), net: attr(q), det: attr(q), rig: attr(q), rel: attr(q), lead: attr(q - 2), amb: attr(10), loy: attr(11) },
     mor: 70, lic: [], hired: S.week || 0, perf: 0, raiseAsked: -99,
     level: q >= 13 ? 'senior' : q >= 8 ? 'confirmé' : 'junior',
   };
@@ -318,12 +318,23 @@ export function genStaff(S, role, quality = 9, opts = {}) {
   if (role === 'analyst') { s.a.det = clamp(s.a.det + 2, 1, 20); s.a.rig = clamp(s.a.rig + 2, 1, 20); }
   if (role === 'secretary') s.a.rig = clamp(s.a.rig + 3, 1, 20);
   if (role === 'director') { s.a.rig = clamp(s.a.rig + 2, 1, 20); s.a.net = clamp(s.a.net + 2, 1, 20); }
+  const boost = (k, n) => { s.a[k] = clamp(s.a[k] + n, 1, 20); };
+  if (ROLES[role]?.exec) boost('lead', 4);
+  if (role === 'coo') { boost('rig', 2); boost('net', 1); }
+  if (role === 'cmo') { boost('net', 3); boost('rel', 2); }
+  if (role === 'cfo') { boost('rig', 4); }
+  if (role === 'drh') { boost('rel', 3); boost('rig', 1); }
+  if (role === 'manager') { boost('net', 2); boost('rel', 1); }
   s.lic = opts.lic || (role === 'agent' || role === 'scout' || role === 'director' ? [opts.sport || weightedPick(SPORT_IDS, (x) => (x === 'foot' ? 4 : x === 'bask' ? 2 : 1))] : []);
+  if (opts.intern) { s.level = 'junior'; s.age = randi(20, 24); }
   if (role === 'agent' && q >= 12 && chance(0.25)) s.lic = [...new Set([s.lic[0], pick(SPORT_IDS)])];
   const skill = (s.a.neg + s.a.net + s.a.det + s.a.rig + s.a.rel) / 5;
   s.sal = staffSalary(s, city); // salaire mensuel fixe
   s.share = role === 'agent' ? clamp(Math.round((0.25 + skill / 60 + (s.a.amb - 10) / 100) * 100) / 100, 0.2, 0.55) : 0;
   s.sport = s.lic[0] || null;
+  // Contrat : CDD de 2 à 4 ans pour les agents, CDI pour les autres, stage de 6 mois pour les stagiaires
+  if (opts.intern) { s.sal = Math.round(rand(700, 1100) / 50) * 50; s.share = role === 'agent' ? 0.1 : 0; s.ct = { t: 'stage', len: 26 }; }
+  else s.ct = role === 'agent' ? { t: 'cdd', len: 52 * randi(2, 4) } : { t: 'cdi' };
   return s;
 }
 
@@ -336,6 +347,11 @@ const SAL_RANGE = {
   analyst: { junior: [2200, 2600], 'confirmé': [2700, 3400], senior: [3500, 4300] },
   secretary: { junior: [1700, 1900], 'confirmé': [1900, 2200], senior: [2200, 2500] },
   director: { junior: [4500, 5500], 'confirmé': [5500, 7000], senior: [7000, 9000] },
+  coo: { junior: [7000, 8500], 'confirmé': [8500, 11000], senior: [11000, 15000] },
+  cmo: { junior: [4500, 5500], 'confirmé': [5500, 7000], senior: [7000, 9500] },
+  cfo: { junior: [5000, 6000], 'confirmé': [6000, 8000], senior: [8000, 10500] },
+  drh: { junior: [4200, 5000], 'confirmé': [5000, 6500], senior: [6500, 8500] },
+  manager: { junior: [3600, 4300], 'confirmé': [4300, 5300], senior: [5300, 6800] },
 };
 const SKILL_SPAN = { junior: [5, 10], 'confirmé': [8, 14], senior: [12, 18] };
 export function staffSalary(s, city) {
@@ -354,7 +370,12 @@ export function staffSkill(s) {
     case 'scout': return (a.det * 2.5 + a.net + a.rig * 0.5 + a.rel * 0.0) / 4;
     case 'analyst': return (a.det * 2 + a.rig * 2) / 4;
     case 'secretary': return (a.rig * 2.5 + a.rel) / 3.5;
-    case 'director': return (a.rig + a.net + a.neg + a.rel) / 4;
+    case 'director': return (a.rig + a.net + a.neg + a.rel + (a.lead ?? 8) * 1.5) / 5.5;
+    case 'coo': return ((a.lead ?? 8) * 2 + a.rig + a.net + a.neg) / 5;
+    case 'cmo': return ((a.lead ?? 8) + a.net * 1.5 + a.rel * 1.5) / 4;
+    case 'cfo': return ((a.lead ?? 8) + a.rig * 2.5 + a.neg * 0.5) / 4;
+    case 'drh': return ((a.lead ?? 8) + a.rel * 2 + a.rig) / 4;
+    case 'manager': return ((a.lead ?? 8) + a.net + a.rel + a.rig) / 4;
     default: return 10;
   }
 }

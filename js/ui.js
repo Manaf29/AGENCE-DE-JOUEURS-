@@ -1,10 +1,11 @@
 // Interface mobile : rendu des écrans, navigation par onglets, actions.
-import { CITIES, SPORTS, DIFFICULTIES, OFFICES, ROLES, ATTRS, POS_LABEL, NAT_FLAG, NAT_LABEL, GOALS, PERSONALITIES, COMMISSION_RULES, PURCHASES, VACATIONS, CURRENCIES, LEAGUES, INVESTMENTS, SPORT_IDS, INVESTOR_TYPES, DIVIDEND_TAX } from './data.js';
+import { POSTS, DELEG_LEVELS, DIV_GOALS, VISIONS, MKT_FOCUS, COURSES, CITIES, SPORTS, DIFFICULTIES, OFFICES, ROLES, ATTRS, POS_LABEL, NAT_FLAG, NAT_LABEL, GOALS, PERSONALITIES, COMMISSION_RULES, PURCHASES, VACATIONS, CURRENCIES, LEAGUES, INVESTMENTS, SPORT_IDS, INVESTOR_TYPES, DIVIDEND_TAX } from './data.js';
 import { money, pct, esc, fmtDate, seasonLabel, weekOfYear, monthKey, fmtMonthShort, fmtMonthKey, sum, clamp, setCurrency } from './util.js';
 import { newGame, leagueById, staffSkill, expectedSalary, expectedEarnings, fightPurse } from './world.js';
 import * as B from './business.js';
 import * as IND from './individual.js';
 import * as E from './engine.js';
+import * as ORG from './org.js';
 import { PHOTOS } from './photos.js';
 import * as SE from './season.js';
 
@@ -345,7 +346,8 @@ const VIEWS = {
   ent() {
     const st = E.staffList(S);
     const items = [
-      ['staff', '👔', 'Staff et organigramme', `${st.length}/${B.staffCapacity(S)} places · ${E.staffList(S, 'agent').length} agent(s)`],
+      ['org', '🧭', 'Organisation et direction', `${ORG.allPosts(S).filter((p) => ORG.holder(S, p)).length}/${ORG.allPosts(S).length} postes pourvus${S.org?.reports?.filter((r) => !r.read).length ? ` · ${S.org.reports.filter((r) => !r.read).length} rapport(s) non lu(s)` : ''}${ORG.seminarDone(S) ? '' : ' · réunion annuelle à tenir'}`],
+      ['staff', '👔', 'Staff et contrats', `${st.length}/${B.staffCapacity(S)} places · ${E.staffList(S, 'agent').length} agent(s)`],
       ['hire', '📣', 'Recrutement du staff', `${S.market.length} candidat(s) disponible(s)`],
       ['divisions', '🏟️', 'Divisions sportives', S.agency.divisions.map((d) => SPORTS[d].name).join(', ')],
       ['offices', '🏢', 'Locaux et bureaux régionaux', `${E.office(S).name}${S.agency.owned ? ' (propriétaire)' : ''}${S.agency.branches.length ? ` · ${S.agency.branches.length} bureau(x) régional(aux)` : ''}`],
@@ -523,11 +525,66 @@ const VIEWS = {
       <div class="list">${list.map((p) => playerItem(p)).join('') || '<div class="empty">Aucun sportif.</div>'}</div>`;
   },
 
+  org() {
+    const o = S.org;
+    const slot = (post) => {
+      const h = ORG.holder(S, post);
+      const P = POSTS[ORG.postKind(post)];
+      return h ? `<div class="item" data-act="push" data-a="staffd:${h.id}"><div class="av">${ROLES[h.role].icon}<span class="fl">${flag(h.nat)}</span></div><div class="t"><b>${esc(ORG.postLabel(post))}</b><small>${esc(h.n)} · compétence ${staffSkill(h).toFixed(1)}/20 · moral ${Math.round(h.mor)}${h.course ? ' · 🎓 en formation' : ''}</small></div><div class="r"><small>${money(h.sal)}/m</small></div></div>`
+        : `<div class="item" data-act="assignSheet" data-a="${post}"><div class="av">➕</div><div class="t"><b>${esc(ORG.postLabel(post))}</b><small class="neg">Poste vacant · nommer en interne ou recruter</small></div><div class="r"><small>›</small></div></div>`;
+    };
+    const unread = o.reports.filter((r) => !r.read).length;
+    let html = back() + `<div class="card"><b>🕶️ ${esc(S.boss.name)} · PDG</b><div class="small muted" style="margin-top:4px">Les directeurs décident à votre place selon la délégation que vous leur donnez et vous envoient leurs rapports. Les agents peuvent toujours s'adresser à vous directement. Un dossier hors de leur délégation vous arrive avec leur avis.</div></div>`;
+    html += `<div class="card tap" data-act="push" data-a="seminar"><div class="row"><span style="font-size:24px">🏛️</span><div class="grow"><b>Réunion annuelle au siège</b><div class="small muted">${ORG.seminarDone(S) ? `Tenue cette saison · vision : ${VISIONS[ORG.visionOf(S)]?.name || '-'}` : 'À tenir cette saison : bilan des divisions, stratégie et vision'}</div></div><span class="muted">›</span></div></div>`;
+    html += sec('Rapports', unread ? `${unread} non lu(s)` : '', 'push', 'reports') + `<div class="card tap" data-act="push" data-a="reports"><div class="small">${o.reports.length ? o.reports.slice(0, 3).map((r) => `${r.read ? '' : '🔵 '}${esc(r.title)}`).join('<br>') : 'Aucun rapport pour l\'instant. Nommez des directeurs : ils vous écriront chaque mois.'}</div></div>`;
+    html += sec('Direction générale') + `<div class="list">${slot('coo')}</div><div class="small muted" style="margin:4px 4px 10px">${POSTS.coo.desc}</div>`;
+    if (ORG.coo(S)) html += `<div class="card"><b>Délégation au directeur des opérations</b><div class="small muted">Pour les divisions sans directeur${ORG.coo(S) && (o.deleg.coo ?? 1) >= 2 ? ' et les enquêtes de la fédération' : ''}.</div>${delegChips('coo')}</div>`;
+    html += sec('Divisions');
+    for (const sp of S.agency.divisions) {
+      const h = ORG.headOf(S, sp);
+      const y = ORG.divPL(S, sp, 12);
+      html += `<div class="card"><div class="row"><div class="grow"><b>${SPORTS[sp].icon} ${SPORTS[sp].name}</b><div class="small muted">${E.clients(S, sp).length} client(s) · contribution 12 mois <b class="${y.res >= 0 ? 'pos' : 'neg'}">${money(y.res, { plus: true })}</b></div></div></div>
+        <div class="list" style="margin-top:8px">${slot(`div:${sp}`)}</div>
+        ${h ? `<div class="small" style="margin-top:8px"><b>Délégation</b></div>${delegChips(sp)}<div class="small" style="margin-top:8px"><b>Objectif</b></div><div class="chips">${Object.entries(DIV_GOALS).map(([k, g]) => `<button class="chip ${(o.goal[sp] || 'balanced') === k ? 'on' : ''}" data-act="setGoal" data-a="${sp}|${k}">${g.icon} ${g.name}</button>`).join('')}</div><div class="small muted">${DIV_GOALS[o.goal[sp] || 'balanced'].desc}</div>` : ''}</div>`;
+    }
+    html += sec('Départements') + `<div class="list">${['cmo', 'cfo', 'drh'].map(slot).join('')}</div>`;
+    html += `<div class="card"><b>📣 Budget marketing</b><div class="small muted">${ORG.holder(S, 'cmo') ? 'Géré par votre directeur marketing.' : 'Sans directeur marketing, une agence externe s\'en charge, moins efficacement.'}</div>
+      <div class="negk"><span>Budget mensuel</span><b id="mkt-v">${money(o.mkt.budget || 0)}</b></div>
+      <input type="range" min="0" max="100000" step="2500" value="${o.mkt.budget || 0}" data-in="mktBudget">
+      <div class="chips">${Object.entries(MKT_FOCUS).map(([k, f]) => `<button class="chip ${o.mkt.focus === k ? 'on' : ''}" data-act="setFocus" data-a="${k}">${f.icon} ${f.name}</button>`).join('')}</div><div class="small muted">${MKT_FOCUS[o.mkt.focus].desc}</div></div>`;
+    if (ORG.holder(S, 'drh')) html += `<div class="card"><b>🧑‍💼 Le DRH gère les contrats et les augmentations</b>${delegChips('rh', true)}</div>`;
+    if (S.agency.branches.length) html += sec('Bureaux régionaux') + `<div class="list">${S.agency.branches.map((b) => slot(`br:${b.city}`)).join('')}</div>`;
+    const loose = E.staffList(S).filter((s) => ROLES[s.role].exec && !s.post);
+    if (loose.length) html += sec('Cadres sans affectation') + `<div class="list">${loose.map((s) => staffItem(s)).join('')}</div>`;
+    return html;
+  },
+
+  reports() {
+    const list = S.org?.reports || [];
+    return back() + (list.length ? `<div class="btns">${btn('Tout marquer comme lu', 'readReports', '', 'ghost')}</div><div class="list">${list.map((r) => `<div class="item" data-act="openReport" data-a="${r.id}"><div class="av">${r.read ? '📄' : '📩'}</div><div class="t"><b>${esc(r.title)}</b><small>${esc(S.staff[r.by]?.n || 'Ancien directeur')} · ${fmtDate(r.w)}</small></div></div>`).join('')}</div>` : '<div class="empty"><div class="e">📑</div>Aucun rapport.<br><span class="small">Nommez des directeurs pour recevoir des rapports.</span></div>');
+  },
+
+  seminar() {
+    const done = ORG.seminarDone(S);
+    const g = ORG.groupPL(S, 12);
+    let html = back() + `<div class="hero"><div class="big">🏛️</div><h1>Réunion annuelle au siège</h1><div class="muted">Saison ${seasonLabel(S.week)} · ${Object.keys(S.staff).length} participants</div></div>`;
+    html += sec('Bilan des 12 derniers mois') + `<div class="card"><table class="t">${S.agency.divisions.map((sp) => { const d = g.divs[sp]; const h = ORG.headOf(S, sp); return `<tr><td>${SPORTS[sp].icon} ${SPORTS[sp].name}<br><small class="muted">${h ? esc(h.n) : 'sans directeur'} · CA ${money(d.inc)}</small></td><td class="${d.res >= 0 ? 'pos' : 'neg'}">${money(d.res, { plus: true })}</td></tr>`; }).join('')}
+      <tr><td>🏢 Siège (holding)<br><small class="muted">loyers, direction, PDG, marketing, impôts…</small></td><td class="${g.hold.res >= 0 ? 'pos' : 'neg'}">${money(g.hold.res, { plus: true })}</td></tr>
+      <tr class="tot"><td>Résultat consolidé</td><td class="${g.res >= 0 ? 'pos' : 'neg'}">${money(g.res, { plus: true })}</td></tr></table></div>`;
+    const props = ORG.seminarProposals(S);
+    html += sec('Ce que proposent vos directeurs') + `<div class="card small">${props.length ? props.map((x) => `• ${esc(x)}`).join('<br>') : 'Rien à signaler : tout le monde est satisfait.'}</div>`;
+    html += sec('Objectifs des divisions') + `<div class="card small">${S.agency.divisions.map((sp) => `${SPORTS[sp].icon} ${SPORTS[sp].name} : ${ORG.headOf(S, sp) ? `${DIV_GOALS[S.org.goal[sp] || 'balanced'].icon} ${DIV_GOALS[S.org.goal[sp] || 'balanced'].name}` : 'pas de directeur'}`).join('<br>')}<div class="muted" style="margin-top:6px">Modifiables dans Organisation.</div></div>`;
+    if (done) return html + `<div class="tip">Réunion déjà tenue cette saison. Vision en cours : <b>${VISIONS[ORG.visionOf(S)].icon} ${VISIONS[ORG.visionOf(S)].name}</b> — ${VISIONS[ORG.visionOf(S)].desc}</div>`;
+    html += sec('Vision pour la saison') + `<div class="list">${Object.entries(VISIONS).map(([k, v]) => `<div class="item" data-act="askSeminar" data-a="${k}"><div class="av">${v.icon}</div><div class="t"><b>${v.name}</b><small class="wrap">${v.desc}</small></div></div>`).join('')}</div>
+      <div class="small muted" style="margin:6px 4px">Coût : ${money(ORG.seminarCost(S))} et 1 PA. Toute l'équipe gagne du moral, la vision dure jusqu'à la fin de la saison.</div>`;
+    return html;
+  },
+
   staff() {
     const groups = Object.keys(ROLES).map((r) => [r, E.staffList(S, r)]).filter(([, l]) => l.length);
     let html = back() + `<div class="card"><div class="row"><div class="grow"><b>${E.office(S).name}${S.agency.branches.length ? ` + ${S.agency.branches.length} bureau(x) régional(aux)` : ''}</b><div class="small muted">${Object.keys(S.staff).length}/${B.staffCapacity(S)} places occupées · masse salariale ${money(sum(E.staffList(S), (s) => s.sal))}/mois</div></div></div>
       ${bar(Object.keys(S.staff).length / B.staffCapacity(S) * 100)}</div>`;
-    const PDG = `<div class="list"><div class="item static"><div class="av">🕶️</div><div class="t"><b>${esc(S.boss.name)}</b><small>PDG · décide de tout</small></div></div></div>`;
+    const PDG = `<div class="list"><div class="item" data-act="push" data-a="org"><div class="av">🕶️</div><div class="t"><b>${esc(S.boss.name)}</b><small>PDG · voir l'organigramme ›</small></div></div></div>`;
     html += sec('Direction') + PDG;
     for (const [r, l] of groups) {
       html += sec(ROLES[r].plural);
@@ -547,15 +604,19 @@ const VIEWS = {
       <div class="kv"><small>Salaire</small><b>${money(s.sal)}/mois</b></div>
       ${s.role === 'agent' ? `<div class="kv"><small>Part des commissions</small><b>${pct(s.share)}</b></div>` : `<div class="kv"><small>Compétence</small><b>${staffSkill(s).toFixed(1)}/20</b></div>`}
       <div class="kv"><small>Moral</small><b class="${s.mor < 35 ? 'neg' : s.mor > 70 ? 'pos' : ''}">${Math.round(s.mor)}/100</b></div>
+      <div class="kv"><small>Contrat</small><b>${ORG.ctLabel(s)}</b></div>
+      <div class="kv"><small>Poste</small><b>${s.post ? esc(ORG.postLabel(s.post)) : ROLES[s.role].exec ? '<span class="neg">Sans affectation</span>' : ROLES[s.role].name}</b></div>
       <div class="kv"><small>${s.role === 'agent' ? 'Rapporté (saison)' : 'Arrivé le'}</small><b>${s.role === 'agent' ? money(s.perfYear || 0) : fmtDate(s.hired)}</b></div>
       ${s.role === 'agent' ? `<div class="kv"><small>Clients</small><b>${cl.length}/${E.agentCapacity(s)}</b></div><div class="kv"><small>Démarchages</small><b>${S.pitches.filter((x) => x.agent === sid).length}/3</b></div>` : ''}
     </div></div>`;
     html += sec('Attributs') + `<div class="card">${attrRows(s, false)}</div>`;
-    if (s.role === 'agent') html += `<div class="small muted" style="margin:0 4px 10px">Contrat : salaire fixe + part des commissions. Clause de non-sollicitation : s'il part, ses clients restent à l'agence.</div>`;
+    if (s.course) html += `<div class="tip">🎓 En formation : ${COURSES[s.course.id].name}, jusqu'au ${fmtDate(s.course.until)} (${COURSES[s.course.id].desc}).</div>`;
+    if (s.role === 'agent') html += `<div class="small muted" style="margin:0 4px 10px">Rémunération : salaire fixe + part des commissions. Clause de non-sollicitation : s'il part, ses clients restent à l'agence.</div>`;
+    html += sec('Carrière') + `<div class="btns">${btn('⬆️ Promouvoir / nommer', 'promoSheet', sid, 'primary')}${btn('📄 Contrat', 'ctSheet', sid)}${!s.course && !s.training ? btn('🎓 Formation', 'courseSheet', sid) : ''}${s.post ? btn('Retirer du poste', 'askUnassign', sid, 'ghost') : ''}</div>`;
     if (cl.length) html += sec('Portefeuille') + `<div class="list">${cl.map((p) => playerItem(p)).join('')}</div>`;
     const other = SPORT_IDS.filter((x) => !s.lic.includes(x));
     html += `<div class="btns">${(s.role === 'agent' || s.role === 'scout' || s.role === 'director') && other.length && !s.training ? other.map((o) => btn(`🎓 Licence ${SPORTS[o].name} (18 k€)`, 'train', `${sid}:${o}`)).join('') : ''}
-      ${btn(`Licencier (${money(s.sal * 3)})`, 'askFire', sid, 'danger')}</div>`;
+      ${btn(s.ct?.t === 'stage' ? 'Arrêter le stage' : `Licencier (${money(ORG.severance(S, s))})`, 'askFire', sid, 'danger')}</div>`;
     return html;
   },
 
@@ -568,7 +629,7 @@ const VIEWS = {
       <div class="btns">${btn('🎯 Chasseur de têtes (15 k€)', 'hunter', '', 'primary')}</div></div>
       <div class="chips">${[['all', 'Tous'], ...Object.entries(ROLES).map(([k, r]) => [k, r.plural])].map(([k, l]) => `<button class="chip ${F.hire === k ? 'on' : ''}" data-act="f" data-a="hire:${k}">${l}</button>`).join('')}</div>
       <div class="list">${list.map((c) => `<div class="item" data-act="cand" data-a="${c.id}"><div class="av">${ROLES[c.role].icon}<span class="fl">${flag(c.nat)}</span></div>
-        <div class="t"><b>${esc(c.n)}${c.interviewed ? ' ✔︎' : ''}</b><small>${ROLES[c.role].name} ${c.level} · ${c.lic.map((l) => SPORTS[l].icon).join('')} · ${c.age} ans</small></div>
+        <div class="t"><b>${esc(c.n)}${c.interviewed ? ' ✔︎' : ''}</b><small>${c.ct?.t === 'stage' ? '<span class="pill info">stage 6 mois</span> ' : ''}${ROLES[c.role].name} ${c.level} · ${c.lic.map((l) => SPORTS[l].icon).join('')} · ${c.age} ans · ${c.ct?.t === 'cdd' ? `CDD ${Math.round((c.ct.len || 104) / 52)} ans` : c.ct?.t === 'stage' ? 'stage' : 'CDI'}</small></div>
         <div class="r"><b>${money(c.sal)}</b><small>/mois${c.role === 'agent' ? ` · ${pct(c.share)}` : ''}</small></div></div>`).join('') || '<div class="empty">Aucun candidat.</div>'}</div>`;
   },
 
@@ -627,6 +688,13 @@ const VIEWS = {
       ${S.loans.length ? `<tr><td>Emprunts restant dus</td><td class="neg">${money(-B.debt(S))}</td></tr>` : ''}
       <tr class="tot"><td>Valeur estimée de l'agence</td><td>${money(B.valuation(S))}</td></tr></table>
       <div class="small muted" style="margin-top:6px">La valorisation tient compte du chiffre d'affaires, de la réputation, du portefeuille de mandats, de la trésorerie et de l'immobilier, moins les dettes.</div></div>`;
+    const g = ORG.groupPL(S, 12);
+    html += sec('Holding et divisions (12 mois)') + `<div class="card"><table class="t"><tr><td class="muted small">Entité</td><td class="muted small">CA · charges · résultat</td></tr>${S.agency.divisions.map((sp) => { const d = g.divs[sp]; return `<tr><td>${SPORTS[sp].icon} ${SPORTS[sp].name}</td><td><small class="muted">${money(d.inc)} · ${money(-d.out)}</small><br><b class="${d.res >= 0 ? 'pos' : 'neg'}">${money(d.res, { plus: true })}</b></td></tr>`; }).join('')}
+      <tr><td>🏢 Siège (holding)</td><td><small class="muted">${money(g.hold.inc)} · ${money(-g.hold.out)}</small><br><b class="${g.hold.res >= 0 ? 'pos' : 'neg'}">${money(g.hold.res, { plus: true })}</b></td></tr>
+      <tr class="tot"><td>Consolidé (agence)</td><td class="${g.res >= 0 ? 'pos' : 'neg'}">${money(g.res, { plus: true })}</td></tr></table>
+      <div class="small muted" style="margin-top:6px">Chaque division a ses comptes : commissions de ses clients, salaires, déplacements et formations de son staff. Le siège porte les loyers, la direction (opérations, finance, marketing, RH), le salaire du PDG, les emprunts et les impôts. Tout est regroupé dans les comptes de l'agence.</div></div>`;
+    html += S.agency.divisions.map((sp) => { const d = ORG.divPL(S, sp, 1); const cats = Object.entries(d.cats.in).map(([k, v]) => `<tr><td>${k}</td><td class="pos">${money(v, { plus: true })}</td></tr>`).concat(Object.entries(d.cats.out).map(([k, v]) => `<tr><td>${k}</td><td class="neg">${money(-v)}</td></tr>`)).join('');
+      return cats ? `<details class="card"><summary><b>${SPORTS[sp].icon} Comptes ${SPORTS[sp].name} · mois en cours</b></summary><table class="t">${cats}<tr class="tot"><td>Contribution</td><td class="${d.res >= 0 ? 'pos' : 'neg'}">${money(d.res, { plus: true })}</td></tr></table></details>` : ''; }).join('');
     html += sec('12 derniers mois') + `<div class="card"><div class="chart">${keys.map((k) => { const i = sum(Object.values(S.ledger[k].in)); const o = sum(Object.values(S.ledger[k].out)); return `<div class="c"><div class="pair" style="height:100%"><i style="height:${i / max * 100}%"></i><i class="o" style="height:${o / max * 100}%"></i></div><small>${fmtMonthShort(k).split(' ')[0]}</small></div>`; }).join('')}</div>
       <div class="small muted" style="margin-top:6px"><span class="pos">■</span> encaissements · <span class="neg">■</span> dépenses</div></div>`;
     const tbl = (t, LL) => {
@@ -816,6 +884,9 @@ const VIEWS = {
         • <b>Rachat de parts</b> : par l'agence (les parts sont annulées) ou avec votre argent personnel.<br>
         • <b>Banque</b> : emprunts sur 2, 3 ou 5 ans, remboursés chaque mois ; les intérêts sont des charges.<br>
         • <b>Locaux</b> : achetez vos bureaux (plus de loyer) et ouvrez des <b>bureaux régionaux</b> pour couvrir d'autres marchés et loger plus de staff.<br><br>
+        • <b>Organisation</b> : nommez un directeur des opérations, un directeur par division, des directeurs marketing, financier et RH, et un responsable par bureau régional (promotion interne ou recrutement). Fixez à chacun sa délégation et son objectif : ils décident à votre place, vous donnent leur avis sur le reste et vous envoient des rapports. Chaque saison, tenez la <b>réunion annuelle au siège</b> pour choisir la vision.<br><br>
+        • <b>Contrats du staff</b> : les agents sont en CDD (renouvelables et négociables), les autres en CDI ; les stagiaires coûtent peu et peuvent être embauchés à la fin de leur stage. Les formations (management, Executive MBA, finance, marketing, négociation) préparent aux promotions.<br><br>
+        • <b>Holding et divisions</b> : chaque division a ses comptes ; le siège porte les frais communs ; tout est consolidé dans les finances de l'agence.<br><br>
         Tout est facultatif : c'est votre stratégie.`) +
       q('✉️ Messagerie et dossiers', `L'onglet <b>Messages</b> a deux parties : <b>À décider</b> (les dossiers qui attendent votre réponse) et <b>Messagerie</b> (tout ce qui est arrivé : signatures, transferts, résultats, combats, tournois, convocations…). Touchez un message pour voir le détail et ouvrir la fiche du sportif.`) +
       q('✅ Contenu du jeu', `Tout le cahier des charges est en place : huit sports (football, basket, football américain, baseball, sport auto, tennis, boxe, MMA), staff, démarchage, négociation, sponsors, finances, actionnariat et conseil d'administration, dividendes, banque, bureaux régionaux, immobilier, vie perso et placements, calendriers, championnats, coupes et palmarès.`);
@@ -886,14 +957,20 @@ function rateRow(label, key, v, min, max, note) {
   return `<label class="f">${label} : <b style="color:var(--text)">${pct(v, 1)}</b></label><input type="range" min="${min * 1000}" max="${max * 1000}" step="5" value="${Math.round(v * 1000)}" data-in="rate:${key}">${note ? `<div class="small muted">${note}</div>` : ''}`;
 }
 function relLabel(r = 0) { return r >= 40 ? '<span class="pos">excellente</span>' : r >= 15 ? 'bonne' : r > -10 ? 'neutre' : '<span class="neg">tendue</span>'; }
+function delegChips(key, rh = false) {
+  const lv = S.org.deleg[key] ?? 1;
+  const levels = rh ? [['0', 'Tout me remonter'], ['1', 'Il décide']] : DELEG_LEVELS.map((l, i) => [String(i), l.name]);
+  return `<div class="chips">${levels.map(([i, l]) => `<button class="chip ${String(lv) === i ? 'on' : ''}" data-act="setDeleg" data-a="${key}|${i}">${l}</button>`).join('')}</div>${rh ? '' : `<div class="small muted">${DELEG_LEVELS[lv].desc}</div>`}`;
+}
 function staffItem(s) {
   const cl = s.role === 'agent' ? `${E.agentClients(S, s.id).length}/${E.agentCapacity(s)} clients` : `compétence ${staffSkill(s).toFixed(0)}/20`;
+  const ct = s.ct?.t === 'stage' ? '<span class="pill info">stage</span>' : s.ct?.t === 'cdd' ? `<span class="pill ${s.ct.end - S.week <= 10 ? 'bad' : ''}">CDD → ${fmtDate(s.ct.end)}</span>` : '';
   return `<div class="item" data-act="push" data-a="staffd:${s.id}"><div class="av">${ROLES[s.role].icon}<span class="fl">${flag(s.nat)}</span></div>
-    <div class="t"><b>${esc(s.n)}</b><small>${s.level} · ${s.lic.map((l) => SPORTS[l].icon).join('')} · ${cl}</small></div>
+    <div class="t"><b>${esc(s.n)}${s.course ? ' 🎓' : ''}</b><small>${s.post ? `<b>${esc(ORG.postLabel(s.post))}</b> · ` : ROLES[s.role].exec ? '<span class="neg">sans affectation</span> · ' : ''}${s.level} · ${s.lic.map((l) => SPORTS[l].icon).join('')} · ${cl} ${ct}</small></div>
     <div class="r"><b class="${s.mor < 35 ? 'neg' : ''}">${s.mor < 35 ? '😟' : s.mor > 70 ? '😀' : '🙂'} ${Math.round(s.mor)}</b><small>${money(s.sal)}/m</small></div></div>`;
 }
 function attrRows(s, fuzzy) {
-  const keys = ['neg', 'net', 'det', 'rig', 'rel', 'amb', 'loy'];
+  const keys = ['neg', 'net', 'det', 'rig', 'rel', 'lead', 'amb', 'loy'];
   return keys.map((k) => {
     const v = s.a[k];
     const f = fuzzy ? s.fuzz : 0;
@@ -994,6 +1071,8 @@ let negUI = { aid: null, ask: {} };
 let invAmt = 0;
 let divAmt = 0;
 let loanAmt = 0;
+const ctUI = { sid: null, type: 'cdd', sal: 0, share: 0 };
+const ctChance = () => { const s = S.staff[ctUI.sid]; const el = document.getElementById('ct-ch'); if (s && el) el.innerHTML = `Chance qu'il accepte : <b>${Math.round(ORG.acceptChance(S, s, ctUI, ctUI.type) * 100)} %</b>`; };
 
 function apprCard(a) {
   const p = a.data.pid ? S.players[a.data.pid] : null;
@@ -1002,6 +1081,8 @@ function apprCard(a) {
     <div class="hd"><span class="ic">${a.icon}</span><div class="grow"><b>${esc(a.title)}</b><div class="small muted">${esc(a.sub || '')} · ${dl <= 0 ? '<span class="neg">dernière semaine</span>' : `${dl} sem. pour décider`}</div></div>
     ${p ? `<button class="link" data-act="push" data-a="player:${p.id}">Fiche ›</button>` : ''}</div>
     <p>${esc(a.body)}</p>
+    ${a.direct ? `<div class="small" style="margin:-4px 0 6px">📞 <b>${esc(a.direct)}</b> s'adresse directement à vous.</div>` : ''}
+    ${a.reco ? `<div class="small" style="margin:-4px 0 6px">🗂️ Avis de ${esc(a.reco.who)} (${esc(a.reco.post.toLowerCase())}) : <b>${esc(a.reco.label)}</b></div>` : ''}
     ${commBlock(E.commPreview(S, a.type, p, a.neg ? { ...a.data, ...a.neg.cur } : a.data))}
     ${a.neg ? `<div class="small" style="margin:-4px 0 6px"><b>Négociation en cours</b> · offre actuelle : ${esc(E.negoText(a, a.neg.cur))}${a.neg.last ? ' (dernière offre)' : ''}</div>` : ''}
     <div class="btns">${a.neg ? btn('🤝 Reprendre la négociation', 'negoOpen', a.id, 'primary') : ''}${a.options.filter((o) => !(a.neg && o.k === 'boss')).map((o) => btn(o.label, 'appr', `${a.id}|${o.k}`, o.style, (o.ap && S.boss.ap < o.ap) || S.boss.vacation > 0)).join('')}</div>
@@ -1094,7 +1175,8 @@ const A = {
     const [id, k] = arg.split('|');
     if (k === 'boss') return A.negoOpen(id);
     const r = E.resolveApproval(S, id, k);
-    toast(r.msg); save(); render();
+    toast(r.msg); save();
+    if (r.open) { const [v, x] = r.open.split(':'); push(v, x); } else render();
   },
   negoOpen(id) {
     const r = E.negoStart(S, id);
@@ -1169,7 +1251,7 @@ const A = {
     sheet(`<h2>${ROLES[c.role].icon} ${esc(c.n)}</h2><div class="muted small">${flag(c.nat)} ${ROLES[c.role].name} ${c.level} · ${c.age} ans · ${c.lic.map((l) => `licence ${SPORTS[l].name}`).join(', ') || 'pas de licence requise'}</div>
       <div class="card" style="margin-top:10px">${attrRows(c, !c.interviewed)}</div>
       <div class="grid2"><div class="kv"><small>Salaire demandé</small><b>${money(c.sal)}/mois</b></div>${c.role === 'agent' ? `<div class="kv"><small>Part des commissions</small><b>${pct(c.share)}</b></div>` : ''}</div>
-      <div class="small muted" style="margin-top:8px">Frais d'embauche : ${money(c.sal * 0.5)}. ${!c.interviewed ? 'Les compétences sont estimées tant que vous ne l\'avez pas reçu en entretien.' : ''}</div>
+      <div class="small muted" style="margin-top:8px">Contrat : ${c.ct?.t === 'cdd' ? `CDD de ${Math.round((c.ct.len || 104) / 52)} ans, renouvelable` : c.ct?.t === 'stage' ? 'stage de 6 mois, à la fin vous pourrez lui proposer un contrat' : 'CDI'}. ${ROLES[c.role].exec ? `Cadre dirigeant : il prendra un poste vacant de ${ROLES[c.role].name.toLowerCase()} s'il y en a un.` : ''}<br>Frais d'embauche : ${money(c.sal * 0.5)}. ${!c.interviewed ? 'Les compétences sont estimées tant que vous ne l\'avez pas reçu en entretien.' : ''}</div>
       <div class="btns">${!c.interviewed ? btn('🗣️ Entretien (1 PA)', 'interview', cid, '', S.boss.ap < 1) : ''}${btn('Embaucher', 'hire', cid, 'primary')}</div>`);
   },
   interview(cid) { toast(E.bossInterview(S, cid)); render(); A.cand(cid); },
@@ -1178,7 +1260,7 @@ const A = {
     if (S.agency.cash < 15000) return toast('Trésorerie insuffisante.');
     E.spend(S, 'Recrutement', 15000); E.refreshMarket(S, 'hunter'); toast('Le chasseur de têtes vous présente 5 profils de haut niveau.'); render();
   },
-  askFire(sid) { confirmSheet('Licencier ?', `Indemnités : ${money(S.staff[sid].sal * 3)}. Le reste du staff sera un peu inquiet.`, 'doFire', sid, 'Licencier', 'danger'); },
+  askFire(sid) { const s = S.staff[sid]; confirmSheet(s.ct?.t === 'stage' ? 'Arrêter le stage ?' : 'Licencier ?', s.ct?.t === 'stage' ? 'Pas d\'indemnité pour un stage.' : `Indemnités : ${money(ORG.severance(S, s))} (${s.ct?.t === 'cdd' ? 'reste du CDD, plafonné à 6 mois' : ROLES[s.role].exec ? '6 mois pour un cadre dirigeant' : '3 mois de salaire'}). Le reste du staff sera un peu inquiet.`, 'doFire', sid, s.ct?.t === 'stage' ? 'Arrêter' : 'Licencier', 'danger'); },
   doFire(sid) { closeSheet(); toast(E.fireStaff(S, sid)); nav.stack.pop(); render(); },
   train(arg) { const [sid, sp] = arg.split(':'); toast(E.trainLicense(S, sid, sp)); render(); },
   askDivision(sp) { confirmSheet(`Ouvrir la division ${SPORTS[sp].name} ?`, 'Coût : 120 000 €. Il faudra des agents et des recruteurs licenciés dans ce sport.', 'doDivision', sp); },
@@ -1204,6 +1286,66 @@ const A = {
   sell(i) { closeSheet(); toast(E.sellItem(S, Number(i))); save(); render(); },
   vacation(id) { toast(E.takeVacation(S, id)); render(); },
   seekFight(pid) { toast(E.requestFight(S, pid)); save(); render(); },
+
+  // Organisation
+  setDeleg(arg) { const [k, v] = arg.split('|'); S.org.deleg[k] = Number(v); save(); render(); },
+  setGoal(arg) { const [sp, g] = arg.split('|'); S.org.goal[sp] = g; save(); render(); },
+  setFocus(k) { S.org.mkt.focus = k; save(); render(); },
+  readReports() { for (const r of S.org.reports) r.read = true; save(); render(); },
+  openReport(id) {
+    const r = S.org.reports.find((x) => x.id === id); if (!r) return;
+    r.read = true; save(); render();
+    sheet(`<h2>${esc(r.title)}</h2><div class="small muted">${esc(S.staff[r.by]?.n || 'Ancien directeur')} · ${fmtDate(r.w)}</div><div class="card small" style="margin-top:10px">${r.lines.map((l) => esc(l)).join('<br>')}</div><div class="btns">${btn('Fermer', 'closeSheet', '', 'ghost')}</div>`);
+  },
+  askSeminar(k) { confirmSheet(`${VISIONS[k].icon} Vision « ${VISIONS[k].name} » ?`, `${VISIONS[k].desc}<br>Coût de la réunion : ${money(ORG.seminarCost(S))} et 1 PA.`, 'doSeminar', k, 'Tenir la réunion'); },
+  doSeminar(k) { closeSheet(); toast(ORG.holdSeminar(S, k)); save(); render(); },
+  assignSheet(post) {
+    const P = POSTS[ORG.postKind(post)];
+    const cands = E.staffList(S).filter((s) => s.post !== post).map((s) => ({ s, sk: ORG.postSkill(s, post), why: ORG.canHold(S, s, post) })).sort((a, b) => (!!a.why - !!b.why) || b.sk - a.sk).slice(0, 12);
+    sheet(`<h2>${esc(ORG.postLabel(post))}</h2><div class="small muted">${P.desc}<br>Compétence requise : ${P.req}/20 · management ${P.lead}/20.</div>
+      ${sec('Promotion interne')}<div class="list">${cands.map(({ s, sk, why }) => `<div class="item" data-act="${why ? 'push' : 'doAssign'}" data-a="${why ? `staffd:${s.id}` : `${s.id}|${post}`}"><div class="av">${ROLES[s.role].icon}</div><div class="t"><b>${esc(s.n)}</b><small class="wrap">${s.post ? esc(ORG.postLabel(s.post)) : ROLES[s.role].name} · ${why ? `<span class="neg">${esc(why)}</span>` : `compétence pour le poste ${sk.toFixed(1)}/20`}</small></div><div class="r">${why ? '<small>fiche ›</small>' : '<b>Nommer</b>'}</div></div>`).join('') || '<div class="empty">Personne en interne.</div>'}</div>
+      <div class="btns">${btn(`📣 Recruter un ${ROLES[P.role].name.toLowerCase()}`, 'hireRole', P.role, 'primary')}${btn('Annuler', 'closeSheet', '', 'ghost')}</div>`);
+  },
+  hireRole(role) { closeSheet(); F.hire = role; if (!S.market.some((c) => c.role === role)) { const c = E.refreshMarket(S, 'free'); if (!c.some((x) => x.role === role)) toast('Aucun candidat pour ce poste ce mois-ci : essayez le chasseur de têtes ou la promotion interne.'); } push('hire'); },
+  doAssign(arg) { closeSheet(); const [sid, post] = arg.split('|'); toast(ORG.assign(S, sid, post)); save(); render(); },
+  askUnassign(sid) { confirmSheet('Retirer du poste ?', 'La personne reste dans l\'agence, sans affectation, et sera déçue.', 'doUnassign', sid, 'Retirer', 'danger'); },
+  doUnassign(sid) { closeSheet(); toast(ORG.unassign(S, sid)); save(); render(); },
+  promoSheet(sid) {
+    const s = S.staff[sid]; if (!s) return;
+    const posts = ORG.allPosts(S).filter((p) => s.post !== p);
+    const next = s.level === 'junior' ? 'confirmé' : s.level === 'confirmé' ? 'senior' : null;
+    sheet(`<h2>⬆️ Carrière de ${esc(s.n)}</h2><div class="small muted">${ROLES[s.role].name} ${s.level} · management ${s.a.lead}/20</div>
+      ${next ? `${sec('Grade')}<div class="list"><div class="item" data-act="doPromoLevel" data-a="${sid}"><div class="av">🎖️</div><div class="t"><b>Passer ${next}</b><small>Salaire +10 % environ, moral en hausse. Il faut ${next === 'confirmé' ? 8 : 12}/20 de compétence (actuel ${staffSkill(s).toFixed(1)}).</small></div></div></div>` : ''}
+      ${sec('Postes de direction')}<div class="list">${posts.map((p) => { const why = ORG.canHold(S, s, p); const h = ORG.holder(S, p); const c = why ? ORG.suggestedCourse(s, p) : null;
+        return `<div class="item" data-act="${why ? (c ? 'doCourse' : 'noop') : 'doAssign'}" data-a="${why ? `${sid}|${c}` : `${sid}|${p}`}"><div class="av">${ROLES[POSTS[ORG.postKind(p)].role].icon}</div><div class="t"><b>${esc(ORG.postLabel(p))}</b><small class="wrap">${h ? `Occupé par ${esc(h.n)} (sera remplacé) · ` : 'Vacant · '}compétence pour le poste ${ORG.postSkill(s, p).toFixed(1)}/${POSTS[ORG.postKind(p)].req}${why ? `<br><span class="neg">${esc(why)}</span>${c && !s.course && !s.training ? `<br>👉 Toucher pour l'inscrire : ${COURSES[c].name} (${money(ORG.courseCost(S, c))}, ${COURSES[c].weeks} sem.)` : ''}` : ''}</small></div><div class="r">${why ? '' : '<b>Nommer</b>'}</div></div>`; }).join('')}</div>
+      <div class="btns">${btn('Fermer', 'closeSheet', '', 'ghost')}</div>`);
+  },
+  noop() {},
+  doPromoLevel(sid) { closeSheet(); toast(ORG.promoteLevel(S, sid)); save(); render(); },
+  courseSheet(sid) {
+    const s = S.staff[sid]; if (!s) return;
+    sheet(`<h2>🎓 Former ${esc(s.n)}</h2><div class="small muted">Les formations améliorent les compétences et ouvrent l'accès aux postes de direction.${ORG.holder(S, 'drh') ? ' Votre DRH obtient 25 % de remise.' : ''}</div>
+      <div class="list" style="margin-top:8px">${Object.entries(COURSES).map(([k, c]) => `<div class="item" data-act="doCourse" data-a="${sid}|${k}"><div class="av">${c.icon}</div><div class="t"><b>${c.name}</b><small>${c.desc} · ${c.weeks} semaines</small></div><div class="r"><b>${money(ORG.courseCost(S, k))}</b></div></div>`).join('')}</div>
+      <div class="btns">${btn('Annuler', 'closeSheet', '', 'ghost')}</div>`);
+  },
+  doCourse(arg) { closeSheet(); const [sid, k] = arg.split('|'); toast(ORG.startCourse(S, sid, k)); save(); render(); },
+  ctSheet(sid) {
+    const s = S.staff[sid]; if (!s) return;
+    const type = s.ct?.t === 'cdi' ? null : ctUI.sid === sid ? ctUI.type : (s.role === 'agent' ? 'cdd' : 'cdi');
+    if (!type) return sheet(`<h2>📄 Contrat de ${esc(s.n)}</h2><p class="muted">CDI depuis le ${fmtDate(s.hired)}. ${money(s.sal)}/mois${s.role === 'agent' ? ` + ${pct(s.share)} des commissions` : ''}.<br>Pour une augmentation, utilisez la promotion ou attendez sa demande.</p><div class="btns">${btn('Fermer', 'closeSheet', '', 'ghost')}</div>`);
+    const d = ORG.staffDemand(S, s, type);
+    if (ctUI.sid !== sid) Object.assign(ctUI, { sid, type, sal: d.sal, share: d.share });
+    const ch = Math.round(ORG.acceptChance(S, s, ctUI, type) * 100);
+    sheet(`<h2>📄 Contrat de ${esc(s.n)}</h2><div class="small muted">Aujourd'hui : ${ORG.ctLabel(s)} · ${money(s.sal)}/mois${s.role === 'agent' ? ` + ${pct(s.share)}` : ''}.<br>Sa demande : <b>${money(d.sal)}/mois${s.role === 'agent' ? ` + ${pct(d.share)}` : ''}</b>.</div>
+      <div class="chips" style="margin-top:8px">${[['cdd', 'CDD 3 ans'], ['cdi', 'CDI']].map(([k, l]) => `<button class="chip ${type === k ? 'on' : ''}" data-act="ctType" data-a="${sid}|${k}">${l}</button>`).join('')}</div>
+      <div class="negk"><span>Salaire proposé</span><b id="ct-sal">${money(ctUI.sal)}/mois</b></div>
+      <input type="range" min="${Math.round(d.sal * 0.7 / 50) * 50}" max="${Math.round(d.sal * 1.3 / 50) * 50}" step="50" value="${ctUI.sal}" data-in="ctSal">
+      ${s.role === 'agent' ? `<div class="negk"><span>Part des commissions</span><b id="ct-share">${pct(ctUI.share)}</b></div><input type="range" min="10" max="60" step="1" value="${Math.round(ctUI.share * 100)}" data-in="ctShare">` : ''}
+      <div class="small" id="ct-ch">Chance qu'il accepte : <b>${ch} %</b></div>
+      <div class="btns">${btn('Proposer', 'doCt', sid, 'primary')}${btn('Annuler', 'closeSheet', '', 'ghost')}</div>`);
+  },
+  ctType(arg) { const [sid, t] = arg.split('|'); const s = S.staff[sid]; const d = ORG.staffDemand(S, s, t); Object.assign(ctUI, { sid, type: t, sal: d.sal, share: d.share }); A.ctSheet(sid); },
+  doCt(sid) { const r = ORG.offerContract(S, sid, { sal: ctUI.sal, share: ctUI.share, years: 3 }, ctUI.type); ctUI.sid = null; closeSheet(); toast(r.msg); save(); render(); },
 
   // Entreprise
   askRaise(oid) {
@@ -1263,6 +1405,9 @@ const IN = {
   invAmt(v) { invAmt = Number(v); const l = document.getElementById('inv-v'); if (l) l.textContent = money(invAmt); },
   divAmt(v) { divAmt = Number(v); const l = document.getElementById('div-v'); if (l) l.textContent = money(divAmt); const m = document.getElementById('div-me'); if (m) m.textContent = `Votre part : ${money(divAmt * S.agency.owner)} → ${money(divAmt * S.agency.owner * (1 - DIVIDEND_TAX))} nets.`; },
   loanAmt(v) { loanAmt = Number(v); const l = document.getElementById('loan-v'); if (l) l.textContent = money(loanAmt); const el = document.querySelector('[data-in="loanAmt"]'); const m = document.getElementById('loan-m'); if (m && el) m.textContent = `Mensualité : ${money(B.annuity(loanAmt, Number(el.dataset.rate), Number(el.dataset.years) * 12))}`; },
+  mktBudget(v) { S.org.mkt.budget = Number(v); const l = document.getElementById('mkt-v'); if (l) l.textContent = money(Number(v)); save(); },
+  ctSal(v) { ctUI.sal = Number(v); const l = document.getElementById('ct-sal'); if (l) l.textContent = `${money(ctUI.sal)}/mois`; ctChance(); },
+  ctShare(v) { ctUI.share = Number(v) / 100; const l = document.getElementById('ct-share'); if (l) l.textContent = pct(ctUI.share); ctChance(); },
   bossSalary(v) { S.boss.salary = Number(v); debounceRender(); },
   theme(v) { S.settings.theme = v; save(); render(); },
   currency(v) { S.settings.currency = v; save(); render(); },

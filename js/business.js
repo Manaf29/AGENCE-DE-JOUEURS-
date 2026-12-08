@@ -204,7 +204,8 @@ export function loanOffers(S) {
   const r = rev12(S);
   const cap = Math.max(100000, Math.round((r * 0.9 + buildingValue(S) * 0.6) / 10000) * 10000) - debt(S);
   if (cap < 20000) return [];
-  const risk = (S.agency.cash < 0 ? 0.02 : 0) + (r < 300000 ? 0.015 : 0) + (S.loans.length ? 0.005 * S.loans.length : 0);
+  const cfo = Object.values(S.staff).find((s) => s.post === 'cfo');
+  const risk = (S.agency.cash < 0 ? 0.02 : 0) + (r < 300000 ? 0.015 : 0) + (S.loans.length ? 0.005 * S.loans.length : 0) - (cfo ? 0.004 + Math.min(1, (cfo.a.rig || 10) / 20) * 0.004 : 0);
   return [[2, 0.045], [3, 0.05], [5, 0.058]].map(([y, base]) => ({ years: y, rate: Math.round((base + risk) * 1000) / 1000, max: cap }));
 }
 export const annuity = (P, rate, months) => { const r = rate / 12; return Math.round(P * r / (1 - Math.pow(1 + r, -months))); };

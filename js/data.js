@@ -209,7 +209,7 @@ export const COMMISSION_RULES = {
   mlb: { salaryDefault: 0.05, salaryCap: 0.05, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'le contrat',
     note: 'Baseball (MLBPA) : pas de plafond officiel, l\'usage est de 4 à 5 % du contrat. Agence libre l\'hiver, après les World Series.' },
   auto: { salaryDefault: 0.10, salaryCap: 0.20, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'le salaire',
-    note: 'Pilotes : pas de règlement fédéral sur les managers. L\'usage est de 10 à 20 % du salaire versé par l\'écurie, plus les sponsors personnels.' },
+    note: 'Pilotes : pas de règlement fédéral sur les managers. L\'usage est de 10 à 20 % du salaire versé par l\'écurie, plus les sponsors personnels. Les jeunes pilotes (hors F1) paient aussi des honoraires de gestion mensuels.' },
   tennis: { salaryDefault: 0.10, salaryCap: 0.20, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'les gains en tournoi',
     note: 'Tennis : pas de plafond. Les agences prennent en général autour de 10 % des gains en tournoi et 15 à 20 % du sponsoring, qui fait l\'essentiel des revenus des joueurs.' },
   boxe: { salaryDefault: 0.15, salaryCap: 0.33, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'la bourse',
@@ -234,11 +234,60 @@ export const ROLES = {
   scout: { name: 'Recruteur', plural: 'Recruteurs', icon: '🔭', baseSalary: 2600, phase: 1 },
   analyst: { name: 'Analyste', plural: 'Analystes', icon: '📊', baseSalary: 2800, phase: 1 },
   secretary: { name: 'Secrétaire', plural: 'Secrétaires', icon: '🗂️', baseSalary: 1900, phase: 1 },
-  director: { name: 'Directeur de division', plural: 'Directeurs de division', icon: '🎯', baseSalary: 7500, phase: 1, minOffice: 2 },
+  director: { name: 'Directeur de division', plural: 'Directeurs de division', icon: '🎯', baseSalary: 7500, phase: 1, exec: true },
+  coo: { name: 'Directeur des opérations', plural: 'Direction des opérations', icon: '🧭', baseSalary: 12000, phase: 1, minOffice: 2, exec: true },
+  cmo: { name: 'Directeur marketing', plural: 'Direction marketing', icon: '📣', baseSalary: 7000, phase: 1, exec: true },
+  cfo: { name: 'Directeur financier', plural: 'Direction financière', icon: '💹', baseSalary: 8000, phase: 1, exec: true },
+  drh: { name: 'Directeur des ressources humaines', plural: 'Ressources humaines', icon: '🧑‍💼', baseSalary: 6500, phase: 1, exec: true },
+  manager: { name: 'Responsable de bureau régional', plural: 'Responsables de bureau', icon: '📍', baseSalary: 5000, phase: 1, exec: true },
+};
+
+// Postes de direction : qui peut les occuper et ce qu'il faut savoir faire
+// req : compétence minimale pour le poste (sur 20) · lead : management minimal
+export const POSTS = {
+  coo: { role: 'coo', name: 'Directeur des opérations', req: 12, lead: 11, desc: 'Coordonne toutes les divisions et les directeurs. Prend les décisions des divisions sans directeur, vous envoie un rapport trimestriel et vous soulage (moins de fatigue).' },
+  cmo: { role: 'cmo', name: 'Directeur marketing', req: 10, lead: 8, desc: 'Fait connaître l\'agence : gère le budget marketing (notoriété, attirer des clients ou des marques).' },
+  cfo: { role: 'cfo', name: 'Directeur financier', req: 10, lead: 8, desc: 'Optimise les impôts, place la trésorerie, obtient de meilleurs taux et vous fait un rapport financier chaque mois.' },
+  drh: { role: 'drh', name: 'Directeur des ressources humaines', req: 10, lead: 8, desc: 'Moral du staff, contrats, stagiaires, demandes d\'augmentation, formations moins chères et meilleurs candidats.' },
+  div: { role: 'director', name: 'Directeur de division', req: 10, lead: 9, desc: 'Dirige une division : décide à votre place selon la délégation que vous lui donnez, poursuit l\'objectif fixé et vous fait un rapport chaque mois.' },
+  br: { role: 'manager', name: 'Responsable de bureau régional', req: 9, lead: 7, desc: 'Fait vivre un bureau régional : plus de réputation et de détection sur ses marchés, clients locaux mieux suivis.' },
+};
+
+export const DELEG_LEVELS = [
+  { name: 'Tout me remonter', desc: 'Le directeur donne seulement son avis sur chaque dossier. Vous décidez de tout.' },
+  { name: 'Décisions courantes', desc: 'Il traite les rapports de recrutement, sponsors, contrats, prolongations, renouvellements de mandat et combats ordinaires. Les transferts, scandales, débauchages et combats pour un titre vous remontent.' },
+  { name: 'Large autonomie', desc: 'Il traite aussi les transferts, les scandales, les débauchages et les combats pour un titre. Seules les décisions stratégiques vous remontent.' },
+];
+export const DIV_GOALS = {
+  balanced: { name: 'Équilibre', icon: '⚖️', desc: 'Un peu de tout, sans priorité.' },
+  growth: { name: 'Croissance', icon: '📈', desc: 'Signer plus de clients : le directeur lance lui-même des démarchages.' },
+  profit: { name: 'Rentabilité', icon: '💶', desc: 'Réduire les frais de la division et négocier plus dur.' },
+  youth: { name: 'Jeunes talents', icon: '🌱', desc: 'Repérer et signer les meilleurs jeunes (21 ans et moins).' },
+  sponsor: { name: 'Sponsoring', icon: '💼', desc: 'Trouver plus de contrats de sponsoring pour les clients.' },
+  retain: { name: 'Fidélisation', icon: '🤝', desc: 'Garder les clients heureux : satisfaction en hausse, moins de départs.' },
+};
+export const VISIONS = {
+  croissance: { name: 'Croissance', icon: '🚀', desc: 'Démarchages plus efficaces et réputation qui monte plus vite.' },
+  rentabilite: { name: 'Rentabilité', icon: '💶', desc: 'Frais de déplacement et de bases de données réduits de 15 %, moins de demandes d\'augmentation.' },
+  excellence: { name: 'Excellence du service', icon: '⭐', desc: 'Clients plus satisfaits, débauchages plus rares.' },
+  international: { name: 'Expansion internationale', icon: '🌍', desc: 'Bureaux régionaux plus efficaces, détection renforcée hors de votre ville.' },
+  talents: { name: 'Pépinière de talents', icon: '🌱', desc: 'Les jeunes (21 ans et moins) signent plus facilement chez vous.' },
+};
+export const MKT_FOCUS = {
+  brand: { name: 'Notoriété', icon: '📢', desc: 'Campagnes, médias, événements : la réputation monte dans toutes les divisions.' },
+  clients: { name: 'Attirer des sportifs', icon: '🎯', desc: 'Contenus, présence au bord des terrains : les démarchages réussissent plus souvent.' },
+  sponsors: { name: 'Attirer les marques', icon: '💼', desc: 'Salons, réseau des marques : plus d\'offres de sponsoring pour vos clients.' },
+};
+export const COURSES = {
+  mgmt: { name: 'Formation au management', icon: '🎓', weeks: 10, cost: 15000, gain: { lead: 3 }, desc: 'Management +3' },
+  exec: { name: 'Programme de dirigeant (Executive MBA)', icon: '🏛️', weeks: 20, cost: 45000, gain: { lead: 4, rig: 1, net: 1 }, desc: 'Management +4, rigueur +1, réseau +1' },
+  fin: { name: 'Formation finance et gestion', icon: '💹', weeks: 8, cost: 12000, gain: { rig: 2 }, desc: 'Rigueur +2' },
+  com: { name: 'Formation marketing et communication', icon: '📣', weeks: 8, cost: 12000, gain: { net: 2, rel: 1 }, desc: 'Réseau +2, relationnel +1' },
+  nego: { name: 'Formation à la négociation', icon: '🤝', weeks: 8, cost: 10000, gain: { neg: 2 }, desc: 'Négociation +2' },
 };
 
 export const ATTRS = {
-  neg: 'Négociation', net: 'Réseau', det: 'Détection', rig: 'Rigueur', rel: 'Relationnel', amb: 'Ambition', loy: 'Loyauté',
+  neg: 'Négociation', net: 'Réseau', det: 'Détection', rig: 'Rigueur', rel: 'Relationnel', lead: 'Management', amb: 'Ambition', loy: 'Loyauté',
 };
 
 export const RIVAL_NAMES = [

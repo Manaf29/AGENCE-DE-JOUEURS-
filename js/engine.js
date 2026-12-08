@@ -5,6 +5,7 @@ import { leagueById, marketValue, expectedSalary, expectedEarnings, genStaff, st
 import * as SE from './season.js';
 import * as IND from './individual.js';
 import * as BZ from './business.js';
+import * as ORG from './org.js';
 
 // ---------- Accès rapides ----------
 export const city = (S) => CITIES.find((c) => c.id === S.agency.city);
@@ -19,7 +20,7 @@ export const ownerName = (S, ag) => (ag === 'P' ? S.agency.name : ag ? S.rivals[
 
 export function agencyRep(S, sport) {
   const mk = BZ.allMarkets(S);
-  const branch = (S.agency.branches || []).some((b) => CITIES.find((c) => c.id === b.city)?.markets.some((m) => leagueById[m]?.sport === sport)) ? 3 : 0;
+  const branch = Math.max(0, ...(S.agency.branches || []).filter((b) => CITIES.find((c) => c.id === b.city)?.markets.some((m) => leagueById[m]?.sport === sport)).map((b) => ORG.branchRep(S, b.city)));
   return clamp((S.agency.rep[sport] || 0) + office(S).prestige + Math.min(6, S.boss.image / 6) + branch + (mk.length > 6 ? 1 : 0), 0, 100);
 }
 // Contrat d'une durée en années : en sport auto, il se termine après le dernier Grand Prix
@@ -121,6 +122,7 @@ export function migrate(S) {
   S.boss.inv = S.boss.inv || [];
   S.mkt = S.mkt || Object.fromEntries(INVESTMENTS.map((x) => [x.id, 100]));
   for (const it of S.boss.items) { it.cost = it.cost ?? it.value; }
+  ORG.migrate(S);
   return S;
 }
 
@@ -151,10 +153,12 @@ export function spend(S, cat, amt) { if (!amt) return; const L = ledger(S); L.ou
 function collectCommission(S, cat, amt, p) {
   if (amt <= 0) return;
   earn(S, cat, amt);
+  ORG.bookDiv(S, p?.sp, 'in', cat, amt);
   const ag = p?.mand?.agent ? S.staff[p.mand.agent] : null;
   if (ag) {
     const share = Math.round(amt * ag.share);
     spend(S, 'Part des agents', share);
+    ORG.bookDiv(S, p?.sp, 'out', 'Part des agents', share);
     ag.perf = (ag.perf || 0) + amt;
     ag.perfYear = (ag.perfYear || 0) + amt;
   }
@@ -210,6 +214,7 @@ export function pitchChance(S, x) {
   if (p.ag && S.rivals[p.ag]) c -= 0.12 + S.rivals[p.ag].rep[p.sp] / 380;
   else if (p.ab > 62) c -= 0.08; // concurrence d'autres agences
   if (p.age <= 20) c += 0.05;
+  c += ORG.pitchBonus(S, p);
   return clamp(c, 0.04, 0.92);
 }
 
@@ -517,6 +522,7 @@ const HANDLERS = {
     if (chance(0.5)) { const fine = legal * 3; spend(S, 'Amendes', fine); for (const sp of S.agency.divisions) S.agency.rep[sp] = clamp(S.agency.rep[sp] - 2, 0, 99); addNews(S, `⚖️ La fédération inflige une amende de ${money(fine)} à l'agence.`, 'bad'); return { msg: 'Sanction prononcée.' }; }
     return { msg: 'L\'enquête est classée sans suite.' };
   },
+  staffct(S, a, opt) { return ORG.resolveStaffCt(S, a, opt); },
   offer(S, a, opt) { // offre de rachat de l'agence par une agence géante
     if (opt === 'sell') {
       if (!BZ.bossControls(S) && S.board.conf < 50) return { msg: 'Le conseil d\'administration bloque la vente.' };
@@ -575,9 +581,12 @@ export function refreshMarket(S, channel = 'free') {
   const baseQ = clamp(6 + repAvg / 12, 6, 15);
   const out = [];
   for (let i = 0; i < cnt; i++) {
-    const role = weightedPick(Object.keys(ROLES), (r) => (r === 'director' ? (S.agency.office >= 2 ? 0.6 : 0) : r === 'agent' ? 3 : r === 'secretary' ? 1.5 : 2));
-    const q = channel === 'hunter' ? baseQ + randi(3, 6) : baseQ + randi(-3, 2);
-    const s = genStaff(S, role, q, { sport: pick(S.agency.divisions.concat(S.agency.divisions, [pick(SPORT_IDS)])) });
+    const big = S.agency.office >= 2 || Object.keys(S.staff).length >= 6;
+    const role = weightedPick(Object.keys(ROLES), (r) => (r === 'director' ? (big ? 0.6 : 0.15) : r === 'coo' ? (S.agency.office >= 2 ? 0.25 : 0) : r === 'manager' ? (S.agency.branches.length ? 0.4 : 0)
+      : ROLES[r].exec ? (big ? 0.25 : 0.08) : r === 'agent' ? 3 : r === 'secretary' ? 1.5 : 2));
+    const intern = !ROLES[role].exec && channel !== 'hunter' && chance(0.22);
+    const q = (channel === 'hunter' ? baseQ + randi(3, 6) : baseQ + randi(-3, 2)) + ORG.candidateBonus(S) - (intern ? 4 : 0);
+    const s = genStaff(S, role, q, { sport: pick(S.agency.divisions.concat(S.agency.divisions, [pick(SPORT_IDS)])), intern });
     if (channel === 'hunter') { s.sal = Math.round(s.sal * 1.1 / 50) * 50; }
     s.fuzz = channel === 'hunter' ? 1 : 3;
     out.push(s);
@@ -590,7 +599,7 @@ export function hireStaff(S, cid) {
   const c = S.market.find((x) => x.id === cid);
   if (!c) return 'Candidat introuvable.';
   if (Object.keys(S.staff).length >= BZ.staffCapacity(S)) return `Vos locaux sont pleins (${BZ.staffCapacity(S)} places). Déménagez ou ouvrez un bureau régional.`;
-  if (c.role === 'director' && S.agency.office < 2) return 'Un directeur de division demande au moins un bureau moyen.';
+  if (ROLES[c.role].minOffice && S.agency.office < ROLES[c.role].minOffice) return `Un ${ROLES[c.role].name.toLowerCase()} demande au moins un bureau moyen.`;
   // Les bons profils hésitent à rejoindre une petite agence
   const repNeed = (staffSkill(c) - 10) * 4;
   const rep = Math.max(...SPORT_IDS.map((sp) => S.agency.rep[sp] || 0)) + office(S).prestige * 2;
@@ -599,22 +608,29 @@ export function hireStaff(S, cid) {
   hire.hired = S.week; hire.mor = 75;
   S.staff[hire.id] = hire;
   S.market = S.market.filter((x) => x.id !== cid);
+  ORG.onHire(S, hire);
   spend(S, 'Recrutement', Math.round(hire.sal * 0.5));
-  addNews(S, `🆕 ${hire.n} rejoint l'agence comme ${ROLES[hire.role].name.toLowerCase()}.`, 'good', null, { msg: true });
+  ORG.bookDiv(S, ORG.homeDiv(S, hire), 'out', 'Recrutement', Math.round(hire.sal * 0.5));
+  addNews(S, `🆕 ${hire.n} rejoint l'agence comme ${hire.ct?.t === 'stage' ? 'stagiaire ' + ROLES[hire.role].name.toLowerCase() : hire.post ? ORG.postLabel(hire.post).toLowerCase() : ROLES[hire.role].name.toLowerCase()}${hire.ct?.t === 'cdd' ? ` (CDD jusqu'au ${fmtDate(hire.ct.end)})` : hire.ct?.t === 'stage' ? ' (6 mois)' : ' (CDI)'}.`, 'good', null, { msg: true });
   return `${hire.n} est embauché·e.`;
 }
 
 export function fireStaff(S, sid) {
   const s = S.staff[sid];
   if (!s) return '';
-  const indem = s.sal * 3;
-  spend(S, 'Indemnités de licenciement', indem);
+  const indem = ORG.severance(S, s);
+  spend(S, s.ct?.t === 'stage' ? 'Fin de stage' : 'Indemnités de licenciement', indem);
+  removeStaff(S, sid);
+  for (const o of staffList(S)) o.mor = clamp(o.mor - (s.ct?.t === 'stage' ? 1 : 3), 0, 100);
+  addNews(S, `🚪 ${s.n} ${s.ct?.t === 'stage' ? 'termine son stage plus tôt' : 'est licencié·e'}${indem ? ` (indemnités : ${money(indem)})` : ''}.`, 'info');
+  return `${s.n} a quitté l'agence. Ses clients restent chez vous (clause de non-sollicitation).`;
+}
+
+export function removeStaff(S, sid) {
   delete S.staff[sid];
   reassignClientsOf(S, sid);
   S.pitches = S.pitches.filter((x) => x.agent !== sid);
-  for (const o of staffList(S)) o.mor = clamp(o.mor - 3, 0, 100);
-  addNews(S, `🚪 ${s.n} est licencié·e (indemnités : ${money(indem)}).`, 'info');
-  return `${s.n} a quitté l'agence. Ses clients restent chez vous (clause de non-sollicitation).`;
+  S.approvals = S.approvals.filter((a) => a.data.sid !== sid);
 }
 
 function reassignClientsOf(S, sid) {
@@ -627,10 +643,11 @@ function reassignClientsOf(S, sid) {
 
 export function trainLicense(S, sid, sport) {
   const s = S.staff[sid];
-  const cost = 18000;
+  const cost = Math.round(18000 * (ORG.holder(S, 'drh') ? 0.75 : 1));
   if (s.lic.includes(sport)) return 'Déjà licencié.';
-  if (s.training) return 'Formation déjà en cours.';
+  if (s.training || s.course) return 'Formation déjà en cours.';
   spend(S, 'Licences et formations', cost);
+  ORG.bookDiv(S, sport, 'out', 'Licences et formations', cost);
   s.training = { sport, until: S.week + 8 };
   return `${s.n} commence la formation de licence ${SPORTS[sport].name} (8 semaines, ${money(cost)}).`;
 }
@@ -640,6 +657,7 @@ export function openDivision(S, sport) {
   if (S.agency.divisions.includes(sport)) return 'Division déjà ouverte.';
   if (!SPORTS[sport].available) return 'Cette division arrive dans une prochaine phase.';
   spend(S, 'Ouverture de division', cost);
+  ORG.bookDiv(S, sport, 'out', 'Ouverture de division', cost);
   S.agency.divisions.push(sport);
   S.agency.rep[sport] = Math.max(S.agency.rep[sport], 6);
   addNews(S, `🏟️ Ouverture de la division ${SPORTS[sport].name}. Il faut maintenant des agents licenciés et des recruteurs.`, 'good');
@@ -768,6 +786,7 @@ export function advanceWeek(S) {
   runMarket(S);
   runContracts(S);
   runRandomEvents(S);
+  ORG.weekly(S);
   expireApprovals(S);
   for (const sp of SPORT_IDS) if (SPORTS[sp].draft?.wy === wy) runDraft(S, sp);
 
@@ -782,7 +801,7 @@ export function advanceWeek(S) {
     if (S.boss.vacation === 0) addNews(S, '🌴 Retour de vacances. Vous êtes en pleine forme.', 'good');
   } else {
     const load = Object.keys(S.staff).length / 12 + clients(S).length / 25;
-    S.boss.energy = clamp(S.boss.energy - 1.1 - load * 0.6 + (S.agency.office >= 2 ? 0.3 : 0), 0, 100);
+    S.boss.energy = clamp(S.boss.energy - 1.1 - load * 0.6 + (S.agency.office >= 2 ? 0.3 : 0) + ORG.energyRelief(S), 0, 100);
     S.boss.ap = 2 + Math.ceil(S.boss.energy / 25);
   }
   if (S.boss.energy < 15 && !S.lowEnergyWarned) { addNews(S, '😮‍💨 Vous êtes épuisé. Prenez des vacances (onglet Vie perso) pour retrouver des points d\'action.', 'bad'); S.lowEnergyWarned = true; }
@@ -1452,7 +1471,7 @@ function runRandomEvents(S) {
   // Débauchage d'un client
   if (cls.length && chance(0.06 * absent)) {
     const p = pick(cls.filter((x) => x.ab > 52 && x.sat < 65));
-    if (p && !hasApproval(S, 'poach', p.id)) {
+    if (p && chance(ORG.poachFactor(S, p)) && !hasApproval(S, 'poach', p.id)) {
       const rival = weightedPick(Object.values(S.rivals), (r) => r.rep[p.sp] * r.aggr);
       addApproval(S, {
         type: 'poach', title: `Tentative de débauchage : ${p.n}`, icon: '🦈', sub: rival.name, urgent: true,
@@ -1520,43 +1539,44 @@ function expireApprovals(S) {
 }
 
 // Notoriété : bonus selon la ligue (sponsoring)
-const FAME_BONUS = { ATP: 6, WTA: 6, F1: 8, NFL: 3, MLB: 1, BOX: 3, MMA: 1 };
+const FAME_BONUS = { ATP: 6, WTA: 6, F1: 8, F2: 6, NFL: 3, MLB: 1, BOX: 3, MMA: 1 };
 // ---------- Mensuel ----------
 function monthly(S, mk) {
   const c = city(S);
   const k = mk; // mois écoulé
   const L = (S.ledger[k] = S.ledger[k] || { in: {}, out: {} });
   // On impute au mois écoulé
-  const add = (side, cat, v) => { if (!v) return; L[side][cat] = (L[side][cat] || 0) + v; S.agency.cash += side === 'in' ? v : -v; };
+  const add = (side, cat, v, sp = null) => { if (!v) return; L[side][cat] = (L[side][cat] || 0) + v; S.agency.cash += side === 'in' ? v : -v; if (sp) ORG.bookDiv(S, sp, side, cat, v, k); };
 
   // Revenus : commissions sur salaires et sponsors (versées en tranches mensuelles, toujours à l'heure)
   for (const p of clients(S)) {
-    if (p.club && p.sal) {
-      const v = Math.round(p.sal * salaryCommissionRate(S, p) / 12);
-      add('in', 'Commissions salaires', v);
-      const ag = S.staff[p.mand.agent];
-      if (ag) { add('out', 'Part des agents', Math.round(v * ag.share)); ag.perf = (ag.perf || 0) + v; ag.perfYear = (ag.perfYear || 0) + v; }
-    }
+    const ag = S.staff[p.mand.agent];
+    const income = (cat, v) => {
+      add('in', cat, v, p.sp);
+      if (ag) { add('out', 'Part des agents', Math.round(v * ag.share), p.sp); ag.perf = (ag.perf || 0) + v; ag.perfYear = (ag.perfYear || 0) + v; }
+    };
+    if (p.club && p.sal) income('Commissions salaires', Math.round(p.sal * salaryCommissionRate(S, p) / 12));
+    // Sport auto : les jeunes pilotes (hors F1) paient des honoraires de gestion mensuels (carrière, recherche de budget, baquet)
+    if (p.sp === 'auto' && leagueOf(S, p)?.id !== 'F1') income('Honoraires de gestion (pilotes)', Math.round(clamp(2600 + (p.ab - 60) * 160, 2200, 6000) / 50) * 50);
     p.spons = p.spons.filter((s) => s.end > S.week);
-    for (const s of p.spons) {
-      const v = Math.round(s.amt * s.pct / 12);
-      add('in', 'Commissions sponsoring', v);
-      const ag = S.staff[p.mand.agent];
-      if (ag) { add('out', 'Part des agents', Math.round(v * ag.share)); ag.perf += v; ag.perfYear = (ag.perfYear || 0) + v; }
-    }
+    for (const s of p.spons) income('Commissions sponsoring', Math.round(s.amt * s.pct / 12));
   }
-  // Dépenses
-  add('out', 'Salaires du staff', sum(staffList(S), (s) => s.sal));
+  // Dépenses (rattachées à la division de chaque salarié quand c'est possible, sinon au siège)
+  for (const s of staffList(S)) add('out', 'Salaires du staff', s.sal, ORG.homeDiv(S, s));
   if (!S.agency.owned) add('out', 'Loyer', Math.round(office(S).rent * c.rent));
-  add('out', 'Bases de données', 400 * S.agency.divisions.length + 150 * staffList(S, 'scout').length);
-  add('out', 'Déplacements', Math.round(sum(staffList(S), (s) => (s.role === 'agent' || s.role === 'scout' ? 700 : 0)) * (0.6 + c.salary * 0.4)));
+  for (const sp of S.agency.divisions) add('out', 'Bases de données', Math.round((400 + 150 * staffList(S, 'scout').filter((x) => ORG.homeDiv(S, x) === sp).length) * ORG.costFactor(S, sp)), sp);
+  add('out', 'Bases de données', Math.round(150 * staffList(S, 'scout').filter((x) => !ORG.homeDiv(S, x)).length * ORG.costFactor(S, null)));
+  for (const s of staffList(S)) if (s.role === 'agent' || s.role === 'scout') add('out', 'Déplacements', Math.round(700 * (0.6 + c.salary * 0.4) * ORG.costFactor(S, ORG.homeDiv(S, s))), ORG.homeDiv(S, s));
   add('out', 'Salaire du PDG', S.boss.salary);
   S.boss.cash += Math.round(S.boss.salary * 0.72);
   // Entreprise : emprunts, bureaux régionaux, immeuble, conseil d'administration
   BZ.monthlyBusiness(S, add, (t, ty) => addNews(S, t, ty, null, { msg: true }), k);
-  // Impôt sur le bénéfice du mois
+  ORG.monthly(S, add, k);
+  // Impôt sur le bénéfice du mois (optimisé par le directeur financier)
   const inc = sum(Object.values(L.in)); const out = sum(Object.values(L.out));
-  if (inc - out > 0) add('out', 'Impôts', Math.round((inc - out) * c.tax));
+  const taxFull = inc - out > 0 ? Math.round((inc - out) * c.tax) : 0;
+  const tax = Math.round(taxFull * ORG.taxFactor(S));
+  add('out', 'Impôts', tax);
 
   // Progression des joueurs
   const AGE_SHIFT = { auto: 4, boxe: 2, mma: 2, mlb: 2, nfl: -1 };
@@ -1589,6 +1609,7 @@ function monthly(S, mk) {
     if (p.goal === 'bigclub' && p.club && S.clubs[p.club].rep < p.ab - 5) target -= 8;
     if (p.spons.length) target += 5;
     if (p.metBoss && S.week - p.metBoss < 12) target += 5;
+    target += ORG.satBonus(S, p);
     target += (S.agency.comm[p.sp] < COMMISSION_RULES[p.sp].salaryDefault ? 4 : 0);
     p.sat = clamp(p.sat + (target - p.sat) * 0.25 + gauss() * 2, 0, 100);
 
@@ -1611,7 +1632,7 @@ function monthly(S, mk) {
     const fame = p.ab + p.form * 0.8 + (lg ? lg.wealth * 4 : 0) + (p.sp === 'bask' && lg?.id === 'LPA' ? 6 : 0) + (FAME_BONUS[lg?.id] || 0) + (p.belts?.length ? 5 : 0) + (p.ind && p.rank <= 10 ? 4 : 0) + agencyRep(S, p.sp) / 12;
     p.fame = fame;
     const media = S.agency.holders?.some((h) => h.type === 'media') ? 1.3 : 1;
-    if (fame > 64 && p.spons.length < 3 && chance((fame - 60) / 110 * media) && !hasApproval(S, 'sponsor', p.id)) {
+    if (fame > 64 && p.spons.length < 3 && chance((fame - 60) / 110 * media * ORG.sponsorFactor(S, p)) && !hasApproval(S, 'sponsor', p.id)) {
       const amt = Math.round(15000 * Math.exp((fame - 64) / 6.5) * rand(0.7, 1.3) / 1000) * 1000;
       const brand = pick(BRANDS.filter((b) => !p.spons.some((s) => s.brand === b)));
       const years = randi(1, 3);
@@ -1638,9 +1659,11 @@ function monthly(S, mk) {
       target -= Math.max(0, (s.a.amb - 10) - s.share * 25);
     }
     if (load > 1) target -= (load - 1) * 25;
-    target += office(S).prestige / 2;
+    target += office(S).prestige / 2 + ORG.moraleBonus(S);
+    if (s.post) target += 4;
+    if (s.ct?.t === 'cdd' && s.ct.end - S.week < 26) target -= 4;
     s.mor = clamp(s.mor + (target - s.mor) * 0.3 + gauss() * 3, 0, 100);
-    if (s.role === 'agent' && s.a.amb >= 12 && (s.perfYear || 0) > 30000 && S.week - s.raiseAsked > 26 && chance(0.18) && !S.approvals.some((a) => a.type === 'raise' && a.data.sid === s.id)) {
+    if (s.role === 'agent' && s.a.amb >= 12 && (s.perfYear || 0) > 30000 && S.week - s.raiseAsked > 26 && chance(0.18 * ORG.raiseFactor(S)) && !S.approvals.some((a) => a.type === 'raise' && a.data.sid === s.id)) {
       s.raiseAsked = S.week;
       addApproval(S, {
         type: 'raise', title: `${s.n} réclame plus`, icon: '💰', sub: `${ROLES[s.role].name} ${s.level}`,
@@ -1651,11 +1674,9 @@ function monthly(S, mk) {
       });
     }
     // Démission (rare)
-    if (s.mor < 22 && chance(0.25 * (s.a.loy < 10 ? 1.5 : 0.7))) {
+    if (s.mor < 22 && s.ct?.t !== 'stage' && chance(0.25 * (s.a.loy < 10 ? 1.5 : 0.7) * ORG.quitFactor(S))) {
       const rival = pick(Object.values(S.rivals));
-      delete S.staff[s.id];
-      reassignClientsOf(S, s.id);
-      S.pitches = S.pitches.filter((x) => x.agent !== s.id);
+      removeStaff(S, s.id);
       addNews(S, `📤 ${s.n} démissionne et rejoint ${rival.name}. Grâce à la clause de non-sollicitation, ses clients restent chez vous.`, 'bad', null, { msg: true });
     }
   }
@@ -1681,6 +1702,8 @@ function monthly(S, mk) {
   monthlyMarkets(S);
   // Marché de l'emploi renouvelé chaque mois
   refreshMarket(S, 'free');
+  ORG.monthlyReports(S, k, taxFull - tax);
+  if (S.dled) for (const kk of Object.keys(S.dled)) if (k - Number(kk) > 36) delete S.dled[kk];
   S.history.push({ k, cash: S.agency.cash, clients: clients(S).length, rep: { ...S.agency.rep } });
   if (S.history.length > 60) S.history.shift();
   addNews(S, `📊 Bilan de ${fmtMonthKey(k)} : ${money(sum(Object.values(L.in)))} encaissés, ${money(sum(Object.values(L.out)))} dépensés.`, 'info');
