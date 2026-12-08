@@ -7,6 +7,7 @@ import * as IND from './individual.js';
 import * as E from './engine.js';
 import * as ORG from './org.js';
 import { PHOTOS } from './photos.js';
+import { VERSION } from './version.js';
 import * as SE from './season.js';
 
 let S = null;
@@ -941,6 +942,8 @@ const VIEWS = {
     </div>` + sec('Sauvegarde') + `<div class="card"><div class="small muted">Sauvegarde automatique chaque semaine (emplacement ${slot}).</div>
       <div class="btns">${btn('💾 Sauvegarder', 'saveNow', '', 'primary')}${btn('📤 Exporter', 'export')}${btn('📋 Copier', 'copySave')}${btn('📥 Importer', 'import')}</div>
       <div class="btns">${btn('Menu principal', 'quit', '', 'ghost')}${btn('Supprimer la partie', 'askDelete', '', 'danger')}</div></div>
+      ${sec('Mise à jour')}<div class="card"><div class="small">Version installée : <b>${VERSION}</b></div><div class="small muted" style="margin-top:4px">Le jeu se met à jour tout seul à l'ouverture quand vous avez du réseau. Si une nouveauté n'apparaît pas, forcez la mise à jour : votre partie est conservée.</div>
+      <div class="btns">${btn('🔄 Forcer la mise à jour', 'forceUpdate', '', 'primary')}</div></div>
       <div class="btns">${btn('📷 Crédits photos', 'push', 'credits', 'ghost')}</div>
       <div class="small muted" style="margin:10px 4px">Mandat : Sports Agency Empire · version complète. Clubs, pilotes, joueurs et combattants réels (références 2025-26, complétés par des sportifs générés), agences rivales fictives. Règles de commission inspirées des règlements FIFA (2023), des syndicats de joueurs NBA, NFL et MLB et des commissions athlétiques.</div>`;
   },
@@ -1297,6 +1300,15 @@ const A = {
   vacation(id) { toast(E.takeVacation(S, id)); render(); },
   seekFight(pid) { toast(E.requestFight(S, pid)); save(); render(); },
 
+  async forceUpdate() {
+    save();
+    toast('Mise à jour en cours…');
+    try {
+      if ('serviceWorker' in navigator) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+      if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+    } catch (e) { /* rien */ }
+    setTimeout(() => location.replace(location.pathname + '?v=' + Date.now()), 400);
+  },
   // Organisation
   toggleAuth(arg) { const [k, t] = arg.split('|'); ORG.setAuth(S, k, t, !ORG.canDecide(S, k, t)); save(); render(); const d = document.querySelectorAll('details.auth'); d.forEach((x) => { if (x.innerHTML.includes(`${k}|${t}`)) x.open = true; }); },
   setGoal(arg) { const [sp, g] = arg.split('|'); S.org.goal[sp] = g; save(); render(); },
