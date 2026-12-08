@@ -38,7 +38,9 @@ Les parties sont sauvegardées automatiquement dans le navigateur (3 emplacement
 | Locaux | 5 niveaux (capacité, loyer selon la ville, prestige) |
 | Événements | Scandales, blessures, débauchages, demandes d'augmentation, conflits entre agents, fuites dans la presse, enquêtes de fédération, offre de rachat, démissions |
 | Classements | Mondial (CA), valeur sous gestion, nombre de clients, stars, par sport, agent de l'année ; palmarès officiel fin décembre |
-| Vie perso | Salaire de PDG, patrimoine séparé, achats (image), vacances (énergie), points d'action hebdomadaires |
+| Vie perso | Salaire de PDG, patrimoine séparé, placements (livret, obligations, actions, tech, immobilier locatif, crypto, start-up), achats revendables au prix du marché (cote mensuelle, 5 % de frais), vacances (énergie), points d'action hebdomadaires |
+| Messagerie | Onglet Messages : « À décider » (dossiers) et « Messagerie » (signatures, transferts, missions des agents, convocations…), chaque message ouvre la fiche du joueur ; détail des commissions agence / agent dans chaque dossier et message |
+| Aide | Agence › Aide : points d'action, commissions, messagerie, mises à jour à venir |
 | Interface | 6 onglets au pouce, sauvegardes compressées, bouton « Continuer », résumé de la semaine, mode sombre / clair, euro / dollar / franc CFA |
 
 ## Améliorations apportées au cahier des charges (après recherche)

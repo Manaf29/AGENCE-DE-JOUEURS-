@@ -1,5 +1,5 @@
 // Moteur de simulation hebdomadaire : matchs, détection, démarchage, marché, finances, événements.
-import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS, NAT_LABEL } from './data.js';
+import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS, NAT_LABEL, INVESTMENTS } from './data.js';
 import { rand, randi, pick, chance, clamp, gauss, weightedPick, shuffle, sum, weekOfYear, seasonOf, monthKey, money, pct, fmtMonthKey, fmtDate } from './util.js';
 import { leagueById, marketValue, expectedSalary, genStaff, staffSkill, staffSalary, nextId, genYouth, genCollegeProspect } from './world.js';
 import * as SE from './season.js';
@@ -19,14 +19,45 @@ export function agencyRep(S, sport) {
   return clamp(S.agency.rep[sport] + office(S).prestige + Math.min(6, S.boss.image / 6), 0, 100);
 }
 
-export function salaryCommissionRate(S, p) {
+export function salaryCommissionRate(S, p, sal = p.sal) {
   const pctSet = p.mand?.pct ?? S.agency.comm[p.sp];
   if (p.sp === 'foot') {
     const r = COMMISSION_RULES.foot;
-    return Math.min(pctSet, p.sal > r.richThreshold ? r.salaryCapRich : r.salaryCap);
+    return Math.min(pctSet, sal > r.richThreshold ? r.salaryCapRich : r.salaryCap);
   }
   return Math.min(pctSet, COMMISSION_RULES.bask.salaryCap);
 }
+
+// ---------- Répartition des commissions (agence / agent) ----------
+export function agentOf(S, p) { return p?.mand?.agent ? S.staff[p.mand.agent] || null : null; }
+// Une ligne : montant total, part de l'agence, part de l'agent référent
+export function split(S, p, amt, label, per = '') {
+  const ag = agentOf(S, p);
+  const share = ag ? ag.share : 0;
+  const a = Math.round(amt * share);
+  return { label, total: Math.round(amt), agency: Math.round(amt) - a, agent: a, agentName: ag?.n || null, share, per };
+}
+// Aperçu des commissions d'un dossier (transfert, contrat, prolongation, sponsor, mandat)
+export function commPreview(S, type, p, d = {}) {
+  if (!p) return [];
+  const lines = [];
+  if (type === 'transfer' && p.sp === 'foot' && d.fee) lines.push(split(S, p, d.fee * S.agency.comm.footTransfer, `Commission sur l'indemnité (${pct(S.agency.comm.footTransfer, 1)}), versée une fois`));
+  if (['transfer', 'contract', 'renewal', 'mandate'].includes(type)) {
+    const sal = d.sal ?? p.sal;
+    if (sal) {
+      const rate = salaryCommissionRate(S, p, sal);
+      lines.push(split(S, p, sal * rate, `Commission sur le salaire (${pct(rate, 1)})`, '/an'));
+      const years = d.years || (type === 'mandate' ? COMMISSION_RULES[p.sp].mandateMaxYears : 0);
+      if (years > 1) lines.push(split(S, p, sal * rate * years, `Sur ${years} ans de ${type === 'mandate' ? 'mandat' : 'contrat'}`));
+    }
+  }
+  if (type === 'sponsor' && d.amt) {
+    lines.push(split(S, p, d.amt * S.agency.comm.sponsor, `Commission sponsoring (${pct(S.agency.comm.sponsor)})`, '/an'));
+    if (d.years > 1) lines.push(split(S, p, d.amt * S.agency.comm.sponsor * d.years, `Sur ${d.years} ans`));
+  }
+  return lines;
+}
+export const commText = (l) => `${l.label} : ${money(l.total)}${l.per} → agence ${money(l.agency)}${l.per}${l.agentName ? ` · ${l.agentName} ${money(l.agent)}${l.per} (${pct(l.share)})` : ''}`;
 
 export function isWindowOpen(S, sport, w = S.week) { return SE.isWindowOpen(sport, w); }
 export const inSeason = (lgId, w) => SE.isLeagueWeek(lgId, w);
@@ -47,15 +78,27 @@ export function migrate(S) {
   S.offers = S.offers || [];
   S.cups = S.cups || {};
   S.honours = S.honours || [];
+  S.inbox = S.inbox || [];
+  S.boss.inv = S.boss.inv || [];
+  S.mkt = S.mkt || Object.fromEntries(INVESTMENTS.map((x) => [x.id, 100]));
+  for (const it of S.boss.items) { it.cost = it.cost ?? it.value; }
   return S;
 }
 
 // ---------- Journal ----------
-export function addNews(S, text, type = 'info', ref = null) {
+// Toute nouvelle qui concerne un joueur (ou marquée msg) arrive aussi dans la messagerie.
+export function addNews(S, text, type = 'info', ref = null, opts = {}) {
   S.news.unshift({ w: S.week, text, type, ref });
   if (S.news.length > 120) S.news.length = 120;
   S.weekLog?.push({ text, type, ref });
+  if ((ref || opts.msg) && opts.msg !== false) addMsg(S, text, type, ref, opts.det);
 }
+export function addMsg(S, text, type = 'info', ref = null, det = null) {
+  S.inbox = S.inbox || [];
+  S.inbox.unshift({ id: nextId(S, 'm'), w: S.week, text, type, ref, det, read: false });
+  if (S.inbox.length > 150) S.inbox.length = 150;
+}
+export const unreadCount = (S) => (S.inbox || []).filter((m) => !m.read).length;
 
 function ledger(S) {
   const k = monthKey(S.week);
@@ -141,7 +184,9 @@ function signClient(S, p, agentId, viaRival) {
   S.stats.signed++;
   S.agency.rep[p.sp] = clamp(S.agency.rep[p.sp] + Math.max(0.05, (p.ab - 50) / 120), 0, 99);
   if (prev && S.rivals[prev]) S.rivals[prev].rep[p.sp] = clamp(S.rivals[prev].rep[p.sp] - 0.3, 5, 99);
-  addNews(S, `✍️ ${p.n} signe un mandat avec l'agence${prev && S.rivals[prev] ? ` (quitte ${S.rivals[prev].name})` : ''}.`, 'good', p.id);
+  const ag = S.staff[agentId];
+  addNews(S, `✍️ ${ag ? `Mission réussie pour ${ag.n} : ` : ''}${p.n} signe un mandat avec l'agence${prev && S.rivals[prev] ? ` (quitte ${S.rivals[prev].name})` : ''}.`, 'good', p.id,
+    { det: commPreview(S, 'mandate', p).map(commText).concat(p.sal ? [] : ['Pas de salaire pour l\'instant (sans club) : les commissions viendront avec son prochain contrat.']) });
 }
 
 export function releaseClient(S, p, reason = '', toRival = null) {
@@ -278,13 +323,14 @@ function doTransfer(S, p, buyerId, fee, sal, years) {
   p.club = buyerId; p.sal = Math.round(sal / 1000) * 1000; p.cEnd = S.week + years * 52; p.wantsMove = false; p.college = false;
   p.val = marketValue(p, S);
   if (p.ag === 'P') {
+    const det = commPreview(S, fee ? 'transfer' : 'contract', p, { fee, sal: p.sal, years }).map(commText);
     const tc = p.sp === 'foot' ? Math.round(fee * S.agency.comm.footTransfer) : 0;
     if (tc) collectCommission(S, 'Commissions transferts', tc, p);
     S.stats.transfers++;
     to.rel = clamp((to.rel || 0) + 4, -50, 100);
     if (from) from.rel = clamp((from.rel || 0) - 2, -50, 100);
     S.agency.rep[p.sp] = clamp(S.agency.rep[p.sp] + Math.min(0.8, fee / 8e7 + sal / 3e7), 0, 99);
-    addNews(S, `🔁 ${p.n} ${from ? `quitte ${from.name} et ` : ''}rejoint ${to.name}${fee ? ` pour ${money(fee)}` : ''} (${money(p.sal)}/an, ${years} ans).${tc ? ` Commission : ${money(tc)}.` : ''}`, 'good', p.id);
+    addNews(S, `🔁 ${p.n} ${from ? `quitte ${from.name} et ` : ''}rejoint ${to.name}${fee ? ` pour ${money(fee)}` : ''} (${money(p.sal)}/an, ${years} ans).${tc ? ` Commission : ${money(tc)}.` : ''}`, 'good', p.id, { det });
   }
 }
 
@@ -328,7 +374,7 @@ const HANDLERS = {
     const done = (s) => {
       p.sal = Math.round(s / 1000) * 1000; p.cEnd = S.week + years * 52; p.sat = clamp(p.sat + 6, 0, 100);
       // Prime de signature : commission sur la hausse de salaire (pour le foot, payée par le club)
-      addNews(S, `📝 ${p.n} prolonge avec ${clubOf(S, p).name} jusqu'en ${2026 + Math.floor(p.cEnd / 52) + 1} (${money(p.sal)}/an).`, 'good', pid);
+      addNews(S, `📝 ${p.n} prolonge avec ${clubOf(S, p).name} jusqu'en ${2026 + Math.floor(p.cEnd / 52) + 1} (${money(p.sal)}/an).`, 'good', pid, { det: commPreview(S, 'renewal', p, { sal: p.sal, years }).map(commText) });
     };
     if (opt === 'accept') { done(sal); return { msg: 'Prolongation signée.' }; }
     if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
@@ -423,7 +469,7 @@ const HANDLERS = {
 function addSponsor(S, p, d) {
   p.spons.push({ brand: d.brand, amt: d.amt, end: S.week + d.years * 52, pct: S.agency.comm.sponsor });
   S.agency.rep[p.sp] = clamp(S.agency.rep[p.sp] + Math.min(0.5, d.amt / 1e7), 0, 99);
-  addNews(S, `💼 ${p.n} signe avec ${d.brand} : ${money(d.amt)}/an pendant ${d.years} an(s).`, 'good', p.id);
+  addNews(S, `💼 ${p.n} signe avec ${d.brand} : ${money(d.amt)}/an pendant ${d.years} an(s).`, 'good', p.id, { det: commPreview(S, 'sponsor', p, d).map(commText) });
 }
 
 // ---------- Actions du big boss ----------
@@ -494,7 +540,7 @@ export function hireStaff(S, cid) {
   S.staff[hire.id] = hire;
   S.market = S.market.filter((x) => x.id !== cid);
   spend(S, 'Recrutement', Math.round(hire.sal * 0.5));
-  addNews(S, `🆕 ${hire.n} rejoint l'agence comme ${ROLES[hire.role].name.toLowerCase()}.`, 'good');
+  addNews(S, `🆕 ${hire.n} rejoint l'agence comme ${ROLES[hire.role].name.toLowerCase()}.`, 'good', null, { msg: true });
   return `${hire.n} est embauché·e.`;
 }
 
@@ -555,17 +601,74 @@ export function buyItem(S, id) {
   const it = PURCHASES.find((x) => x.id === id);
   if (S.boss.cash < it.price) return 'Patrimoine personnel insuffisant.';
   S.boss.cash -= it.price;
-  S.boss.items.push({ id, value: it.price, w: S.week });
+  S.boss.items.push({ id, value: it.price, cost: it.price, w: S.week });
   S.boss.image += it.image;
   return `${it.icon} ${it.name} acheté·e.`;
 }
+// Revente au prix du marché, moins 5 % de frais (intermédiaire, enchères, agence immobilière)
+export const ITEM_SALE_FEE = 0.05;
+export const itemSalePrice = (it) => Math.round(it.value * (1 - ITEM_SALE_FEE));
 export function sellItem(S, idx) {
   const it = S.boss.items[idx]; if (!it) return '';
   const def = PURCHASES.find((x) => x.id === it.id);
-  S.boss.cash += Math.round(it.value * 0.9);
+  const price = itemSalePrice(it);
+  S.boss.cash += price;
   S.boss.image = Math.max(0, S.boss.image - def.image);
   S.boss.items.splice(idx, 1);
-  return `${def.name} revendu·e ${money(Math.round(it.value * 0.9))}.`;
+  const gain = price - (it.cost ?? it.value);
+  return `${def.name} revendu·e ${money(price)} (${gain >= 0 ? 'plus-value' : 'moins-value'} de ${money(Math.abs(gain))}).`;
+}
+
+// ---------- Placements du PDG ----------
+export const invValue = (S, h) => (INVESTMENTS.find((x) => x.id === h.id).venture ? h.cost : Math.round(h.units * S.mkt[h.id]));
+export function invest(S, id, amount) {
+  const d = INVESTMENTS.find((x) => x.id === id);
+  amount = Math.round(Number(amount) || 0);
+  if (!d) return 'Placement inconnu.';
+  if (amount < d.min) return `Minimum : ${money(d.min)}.`;
+  if (amount > S.boss.cash) return 'Patrimoine liquide insuffisant.';
+  S.boss.cash -= amount;
+  const net = amount * (1 - d.fee);
+  const h = S.boss.inv.find((x) => x.id === id && !d.venture);
+  if (h) { h.units += net / S.mkt[id]; h.cost += amount; }
+  else S.boss.inv.push({ id, units: net / S.mkt[id], cost: amount, w: S.week });
+  return `${d.icon} ${money(amount)} placés : ${d.name}${d.fee ? ` (frais ${money(amount * d.fee)})` : ''}.`;
+}
+export function divest(S, idx, part = 1) {
+  const h = S.boss.inv[idx]; if (!h) return '';
+  const d = INVESTMENTS.find((x) => x.id === h.id);
+  if (d.venture) return 'Une participation dans une start-up ne se revend pas : il faut attendre un rachat (ou une faillite).';
+  const val = invValue(S, h) * part;
+  const cost = h.cost * part;
+  S.boss.cash += Math.round(val);
+  if (part >= 1) S.boss.inv.splice(idx, 1); else { h.units *= 1 - part; h.cost -= cost; }
+  const g = val - cost;
+  return `${d.icon} Vente : ${money(val)} encaissés (${g >= 0 ? 'gain' : 'perte'} de ${money(Math.abs(g))}).`;
+}
+function monthlyMarkets(S) {
+  S.mkt = S.mkt || {};
+  const crash = chance(0.012);
+  for (const d of INVESTMENTS) {
+    if (d.venture) continue;
+    let m = Math.exp(d.mu / 12 - d.vol * d.vol / 24 + d.vol / Math.sqrt(12) * gauss());
+    if (crash && d.vol >= 0.15) m *= rand(0.7, 0.85);
+    S.mkt[d.id] = Math.round((S.mkt[d.id] || 100) * m * 1000) / 1000;
+  }
+  if (crash && S.boss.inv.some((h) => INVESTMENTS.find((x) => x.id === h.id).vol >= 0.15)) addNews(S, '📉 Krach boursier : les marchés chutent brutalement. Vos placements à risque perdent de la valeur.', 'bad', null, { msg: true });
+  // Loyers et start-ups
+  for (const h of S.boss.inv.slice()) {
+    const d = INVESTMENTS.find((x) => x.id === h.id);
+    if (d.rent) S.boss.cash += Math.round(invValue(S, h) * d.rent / 12);
+    if (d.venture && S.week - h.w > 12) {
+      if (chance(0.012)) { const x = rand(3, 10); const v = Math.round(h.cost * x); S.boss.cash += v; S.boss.inv.splice(S.boss.inv.indexOf(h), 1); addNews(S, `🚀 Jackpot : la start-up dans laquelle vous avez investi est rachetée ! ${money(h.cost)} deviennent ${money(v)} (×${x.toFixed(1)}).`, 'good', null, { msg: true }); }
+      else if (chance(0.02)) { S.boss.inv.splice(S.boss.inv.indexOf(h), 1); addNews(S, `💥 La start-up dans laquelle vous aviez placé ${money(h.cost)} fait faillite. Mise perdue.`, 'bad', null, { msg: true }); }
+    }
+  }
+  // Biens : prix du marché
+  for (const it of S.boss.items) {
+    const def = PURCHASES.find((x) => x.id === it.id);
+    it.value = Math.max(1000, Math.round(it.value * Math.exp(def.appreciate / 12 + (def.vol || 0.05) / Math.sqrt(12) * gauss() * 0.8)));
+  }
 }
 export function takeVacation(S, id) {
   const v = VACATIONS.find((x) => x.id === id);
@@ -764,7 +867,7 @@ function progressTraining(S) {
   for (const s of staffList(S)) {
     if (s.training && S.week >= s.training.until) {
       s.lic.push(s.training.sport);
-      addNews(S, `🎓 ${s.n} obtient sa licence ${SPORTS[s.training.sport].name}.`, 'good');
+      addNews(S, `🎓 ${s.n} obtient sa licence ${SPORTS[s.training.sport].name}.`, 'good', null, { msg: true });
       s.training = null;
     }
   }
@@ -1161,7 +1264,7 @@ function expireApprovals(S) {
   for (const a of S.approvals.slice()) {
     if (S.week > a.exp) {
       const r = resolveApproval(S, a.id, a.def);
-      addNews(S, `⏱️ Dossier « ${a.title} » non traité à temps : décision par défaut. ${r.msg || ''}`, 'info', a.data.pid);
+      addNews(S, `⏱️ Dossier « ${a.title} » non traité à temps : décision par défaut. ${r.msg || ''}`, 'info', a.data.pid, { msg: a.type !== 'report' && a.type !== 'conflict' });
     }
   }
 }
@@ -1293,7 +1396,7 @@ function monthly(S, mk) {
       delete S.staff[s.id];
       reassignClientsOf(S, s.id);
       S.pitches = S.pitches.filter((x) => x.agent !== s.id);
-      addNews(S, `📤 ${s.n} démissionne et rejoint ${rival.name}. Grâce à la clause de non-sollicitation, ses clients restent chez vous.`, 'bad');
+      addNews(S, `📤 ${s.n} démissionne et rejoint ${rival.name}. Grâce à la clause de non-sollicitation, ses clients restent chez vous.`, 'bad', null, { msg: true });
     }
   }
   if (load > 1.05) addNews(S, '🗂️ Surcharge administrative : il manque des secrétaires. Les rapports arrivent en retard et le moral baisse.', 'bad');
@@ -1315,9 +1418,7 @@ function monthly(S, mk) {
     for (const sp of ['foot', 'bask']) r.rep[sp] = clamp(r.rep[sp] + gauss() * 0.4, 5, 99);
   }
   // Patrimoine du boss
-  if (k % 12 === 11) {
-    for (const it of S.boss.items) { const def = PURCHASES.find((x) => x.id === it.id); it.value = Math.round(it.value * (1 + def.appreciate)); }
-  }
+  monthlyMarkets(S);
   // Marché de l'emploi renouvelé chaque mois
   refreshMarket(S, 'free');
   S.history.push({ k, cash: S.agency.cash, clients: clients(S).length, rep: { ...S.agency.rep } });

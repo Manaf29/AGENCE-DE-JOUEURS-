@@ -248,3 +248,14 @@ table.t tr.tot td { font-weight: 800; border-bottom: 0; }
 .negk { display: flex; justify-content: space-between; align-items: baseline; margin-top: 10px; }
 .negk b { font-size: 17px; color: var(--gold2); }
 .toast { max-width: min(520px, calc(100% - 24px)); }
+/* Commissions, messagerie */
+.comm { background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; margin: 8px 0; font-size: 13px; }
+.comm .cl { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.comm .cl:first-child { margin-top: 0; }
+.comm .cl b { color: var(--gold2); white-space: nowrap; }
+.comm .cs { color: var(--muted); font-size: 12px; padding: 2px 0 4px; border-bottom: 1px dashed var(--line); }
+.comm .cs:last-child { border-bottom: 0; }
+.comm .cs b { color: var(--text); }
+.news.unread .tx { font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); margin-right: 4px; vertical-align: middle; }
+.item .t small.wrap { white-space: normal; }

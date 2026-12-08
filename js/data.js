@@ -196,14 +196,25 @@ export const DIFFICULTIES = {
 };
 
 export const PURCHASES = [
-  { id: 'montre', name: 'Montre de luxe', icon: '⌚', price: 25000, image: 2, appreciate: 0.02 },
-  { id: 'voiture', name: 'Berline allemande', icon: '🚗', price: 90000, image: 3, appreciate: -0.12 },
-  { id: 'sportive', name: 'Voiture de sport', icon: '🏎️', price: 280000, image: 6, appreciate: -0.10 },
-  { id: 'appart', name: 'Appartement en ville', icon: '🏢', price: 450000, image: 4, appreciate: 0.04 },
-  { id: 'villa', name: 'Villa avec piscine', icon: '🏡', price: 1800000, image: 9, appreciate: 0.05 },
-  { id: 'art', name: 'Œuvre d\'art contemporain', icon: '🖼️', price: 350000, image: 5, appreciate: 0.06 },
-  { id: 'yacht', name: 'Yacht', icon: '🛥️', price: 6000000, image: 14, appreciate: -0.08 },
-  { id: 'jet', name: 'Jet privé', icon: '🛩️', price: 18000000, image: 20, appreciate: -0.07 },
+  { id: 'montre', name: 'Montre de luxe', icon: '⌚', price: 25000, image: 2, appreciate: 0.02, vol: 0.08 },
+  { id: 'voiture', name: 'Berline allemande', icon: '🚗', price: 90000, image: 3, appreciate: -0.12, vol: 0.05 },
+  { id: 'sportive', name: 'Voiture de sport', icon: '🏎️', price: 280000, image: 6, appreciate: -0.10, vol: 0.08 },
+  { id: 'appart', name: 'Appartement en ville', icon: '🏢', price: 450000, image: 4, appreciate: 0.04, vol: 0.05 },
+  { id: 'villa', name: 'Villa avec piscine', icon: '🏡', price: 1800000, image: 9, appreciate: 0.05, vol: 0.06 },
+  { id: 'art', name: 'Œuvre d\'art contemporain', icon: '🖼️', price: 350000, image: 5, appreciate: 0.06, vol: 0.18 },
+  { id: 'yacht', name: 'Yacht', icon: '🛥️', price: 6000000, image: 14, appreciate: -0.08, vol: 0.08 },
+  { id: 'jet', name: 'Jet privé', icon: '🛩️', price: 18000000, image: 20, appreciate: -0.07, vol: 0.08 },
+];
+
+// Placements du PDG (rendement annuel moyen mu, volatilité annuelle vol, frais à l'achat fee)
+export const INVESTMENTS = [
+  { id: 'livret', name: 'Livret d\'épargne', icon: '🏦', mu: 0.025, vol: 0, fee: 0, min: 1000, risk: 'Aucun risque', desc: 'Intérêts versés chaque mois, argent disponible à tout moment.' },
+  { id: 'oblig', name: 'Obligations d\'État', icon: '📜', mu: 0.035, vol: 0.05, fee: 0.005, min: 5000, risk: 'Faible', desc: 'Placement prudent, rendement régulier.' },
+  { id: 'actions', name: 'Actions (indice mondial)', icon: '📈', mu: 0.07, vol: 0.16, fee: 0.005, min: 5000, risk: 'Moyen', desc: 'Monte en moyenne sur le long terme, avec des années rouges.' },
+  { id: 'tech', name: 'Actions technologiques', icon: '💻', mu: 0.10, vol: 0.30, fee: 0.005, min: 5000, risk: 'Élevé', desc: 'Fort potentiel, fortes secousses.' },
+  { id: 'immo', name: 'Immobilier locatif', icon: '🏘️', mu: 0.02, vol: 0.05, fee: 0.07, min: 50000, rent: 0.045, risk: 'Faible', desc: 'Loyers de 4,5 %/an versés chaque mois. 7 % de frais de notaire à l\'achat.' },
+  { id: 'crypto', name: 'Cryptomonnaies', icon: '🪙', mu: 0.10, vol: 0.75, fee: 0.01, min: 1000, risk: 'Très élevé', desc: 'Spéculatif : peut doubler ou s\'effondrer en quelques mois.' },
+  { id: 'startup', name: 'Start-up du sport (capital-risque)', icon: '🚀', mu: 0, vol: 0, fee: 0, min: 25000, venture: true, risk: 'Extrême', desc: 'Argent bloqué. La plupart échouent, certaines sont rachetées 3 à 10 fois la mise.' },
 ];
 
 export const VACATIONS = [
