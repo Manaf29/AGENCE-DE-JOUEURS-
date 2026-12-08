@@ -116,10 +116,11 @@ export function promoteLevel(S, sid) {
   const need = next === 'confirmé' ? 8 : 12;
   if (staffSkill(s) < need) return `Compétence ${staffSkill(s).toFixed(1)}/20 : il faut au moins ${need} pour passer ${next}. Une formation peut aider.`;
   s.level = next;
-  s.sal = Math.max(Math.round(s.sal * 1.1 / 50) * 50, staffSalary(s, E.city(S)));
+  if (s.role === 'agent') s.share = clamp(Math.round((s.share + 0.03) * 100) / 100, 0.1, 0.6);
+  else s.sal = Math.max(Math.round(s.sal * 1.1 / 50) * 50, staffSalary(s, E.city(S)));
   s.mor = clamp(s.mor + 12, 0, 100);
   s.promoted = S.week;
-  return `${s.n} passe ${next} (${money(s.sal)}/mois).`;
+  return `${s.n} passe ${next} (${s.role === 'agent' ? `${pct(s.share)} des commissions` : `${money(s.sal)}/mois`}).`;
 }
 
 // ---------- Formations ----------
@@ -148,14 +149,27 @@ function progressCourses(S) {
 
 // ---------- Contrats du staff ----------
 export const ctLabel = (s) => (!s.ct ? 'CDI' : s.ct.t === 'stage' ? `Stage jusqu'au ${fmtDate(s.ct.end)}` : s.ct.t === 'cdd' ? `CDD jusqu'au ${fmtDate(s.ct.end)}` : 'CDI');
+// Agents : pas de salaire fixe. En cas de départ anticipé, une indemnité calculée sur leurs commissions.
+export const agentIncome = (s) => Math.round((s.perfYear || 0) * (s.share || 0));
 export function severance(S, s) {
   if (s.ct?.t === 'stage') return 0;
+  if (s.role === 'agent') {
+    const months = s.ct?.t === 'cdd' ? clamp((s.ct.end - S.week) / 4.33, 1, 6) : 3;
+    return Math.round(Math.max(1000, agentIncome(s) / 12 * months * 0.5) / 100) * 100;
+  }
   if (s.ct?.t === 'cdd') return Math.round(s.sal * clamp((s.ct.end - S.week) / 4.33, 1, 6)); // reste du contrat, plafonné à 6 mois
   return s.sal * (ROLES[s.role]?.exec ? 6 : 3);
 }
 // Ce que demande la personne pour signer / prolonger
 export function staffDemand(S, s, type) {
   const perf = (s.perfYear || 0) / Math.max(1, s.perfDiv || 1);
+  if (s.role === 'agent') {
+    // Agent : uniquement à la commission. Il négocie sa part et une prime de signature unique.
+    const intern = s.ct?.t === 'stage';
+    const share = clamp(Math.round((Math.max(s.share, intern ? 0.25 : 0) + (perf > 60000 && s.a.amb > 11 ? 0.03 : 0) + (type === 'cdi' ? -0.02 : 0)) * 100) / 100, 0.15, 0.6);
+    const bonus = intern ? 0 : Math.round(clamp(perf * 0.04 + (staffSkill(s) - 9) * 500 + (s.a.amb - 10) * 300, 0, 30000) / 500) * 500;
+    return { sal: 0, share, bonus };
+  }
   let up = 0.03 + (s.a.amb - 10) / 100 + (staffSkill(s) - 10) / 80 + (s.mor < 50 ? 0.05 : 0);
   if (type === 'cdi') up -= 0.04; // la sécurité d'un CDI vaut quelque chose
   const base = s.ct?.t === 'stage' ? staffSalary({ ...s, level: 'junior' }, E.city(S)) : s.sal;
@@ -165,13 +179,15 @@ export function staffDemand(S, s, type) {
 }
 export function acceptChance(S, s, off, type) {
   const d = staffDemand(S, s, type);
-  const yearVal = (x) => x.sal * 12 + (s.role === 'agent' ? x.share * Math.max(40000, s.perfYear || 0) : 0);
+  const yearVal = (x) => (x.sal || 0) * 12 + (s.role === 'agent' ? x.share * Math.max(40000, s.perfYear || 0) + (x.bonus || 0) / 3 : 0);
   const gap = (yearVal(off) - yearVal(d)) / Math.max(1, yearVal(d));
   const drh = holder(S, 'drh');
   let c = 0.55 + gap * 4 + (s.mor - 60) / 150 + ((s.a.loy ?? 10) - 10) / 40 + (type === 'cdi' ? 0.12 : 0) + (drh ? staffSkill(drh) / 200 : 0);
   if (s.ct?.t === 'stage') c += 0.15; // un stagiaire veut être embauché
   return clamp(c, 0.03, 0.97);
 }
+// Texte de rémunération : salaire pour le staff, commissions (+ prime de signature) pour les agents
+export const payText = (s, d) => (s.role === 'agent' ? `${pct(d.share)} des commissions${d.bonus ? ` + ${money(d.bonus)} de prime de signature` : ''}, sans fixe` : `${money(d.sal)}/mois`);
 // Proposition de contrat (prolongation, CDI, embauche d'un stagiaire)
 export function offerContract(S, sid, off, type) {
   const s = S.staff[sid]; if (!s) return { msg: '' };
@@ -179,19 +195,20 @@ export function offerContract(S, sid, off, type) {
   const c = acceptChance(S, s, off, type);
   if (chance(c)) {
     const wasIntern = s.ct?.t === 'stage';
-    s.sal = Math.round(off.sal / 50) * 50;
+    s.sal = s.role === 'agent' ? 0 : Math.round(off.sal / 50) * 50;
     if (s.role === 'agent') s.share = off.share;
+    if (s.role === 'agent' && off.bonus > 0) { E.spend(S, 'Primes de signature (agents)', off.bonus); bookDiv(S, homeDiv(S, s), 'out', 'Primes de signature (agents)', off.bonus); }
     s.ct = type === 'cdi' ? { t: 'cdi' } : { t: 'cdd', end: S.week + 52 * (off.years || 3) };
     s.mor = clamp(s.mor + 10, 0, 100);
     s.ctRefused = null;
     S.approvals = S.approvals.filter((a) => !(a.type === 'staffct' && a.data.sid === sid));
     const what = type === 'cdi' ? 'un CDI' : `un CDD de ${off.years || 3} ans`;
-    E.addNews(S, `📄 ${s.n} signe ${what}${wasIntern ? ' à la fin de son stage' : ''} : ${money(s.sal)}/mois${s.role === 'agent' ? ` + ${pct(s.share)} des commissions` : ''}.`, 'good', null, { msg: true });
+    E.addNews(S, `📄 ${s.n} signe ${what}${wasIntern ? ' à la fin de son stage' : ''} : ${payText(s, off)}.`, 'good', null, { msg: true });
     return { ok: true, msg: `${s.n} accepte ${what}.` };
   }
   s.ctRefused = S.week;
   s.mor = clamp(s.mor - 6, 0, 100);
-  return { ok: false, msg: `${s.n} refuse : ${money(staffDemand(S, s, type).sal)}/mois${s.role === 'agent' ? ` et ${pct(staffDemand(S, s, type).share)}` : ''} attendus.` };
+  return { ok: false, msg: `${s.n} refuse : ${payText(s, staffDemand(S, s, type))} attendus.` };
 }
 function weeklyContracts(S) {
   for (const s of Object.values(S.staff)) {
@@ -202,8 +219,8 @@ function weeklyContracts(S) {
       const intern = s.ct.t === 'stage';
       E.addApproval(S, {
         type: 'staffct', title: intern ? `Fin de stage : ${s.n}` : `Fin de contrat : ${s.n}`, icon: '📄', sub: `${ROLES[s.role].name} · ${intern ? 'stage' : 'CDD'} jusqu'au ${fmtDate(s.ct.end)}`,
-        body: intern ? `Le stage de ${s.n} se termine. Compétence ${staffSkill(s).toFixed(1)}/20. Pour l'embaucher, il demande ${money(d.sal)}/mois${s.role === 'agent' ? ` et ${pct(d.share)} des commissions` : ''}.`
-          : `Le CDD de ${s.n} se termine. Pour prolonger, il demande ${money(d.sal)}/mois${s.role === 'agent' ? ` et ${pct(d.share)} des commissions` : ''} (aujourd'hui ${money(s.sal)}${s.role === 'agent' ? `, ${pct(s.share)}` : ''}).`,
+        body: intern ? `Le stage de ${s.n} se termine. Compétence ${staffSkill(s).toFixed(1)}/20. Pour l'embaucher, il demande ${payText(s, d)}.`
+          : `Le CDD de ${s.n} se termine. Pour prolonger, il demande ${payText(s, d)} (aujourd'hui ${s.role === 'agent' ? `${pct(s.share)} des commissions` : `${money(s.sal)}/mois`}).`,
         data: { sid: s.id }, exp: s.ct.end - 1,
         options: intern ? [{ k: 'cdi', label: 'Proposer un CDI', style: 'primary' }, ...(s.role === 'agent' ? [{ k: 'cdd', label: 'Proposer un CDD', style: '' }] : []), { k: 'nego', label: 'Négocier', style: '' }, { k: 'leave', label: 'Ne pas garder', style: 'ghost' }]
           : [{ k: 'cdd', label: 'Prolonger 3 ans (sa demande)', style: 'primary' }, { k: 'cdi', label: 'Proposer un CDI', style: '' }, { k: 'nego', label: 'Négocier', style: '' }, { k: 'leave', label: 'Laisser partir', style: 'ghost' }],
@@ -377,7 +394,7 @@ function agencyValue(S, a, d) {
   const years = d.years || a.data.years || 1;
   switch (a.type) {
     case 'transfer': return ((p.sp === 'foot' ? (d.fee || 0) * S.agency.comm.footTransfer : 0) + (d.sal || 0) * rate(S, p, d.sal) * years) * c;
-    case 'contract': case 'renewal': return (d.sal || 0) * rate(S, p, d.sal) * years * c;
+    case 'contract': case 'renewal': return ((d.sal || 0) * rate(S, p, d.sal) * years + (d.bonus ? d.bonus * E.bonusRate(S, p) : 0)) * c;
     case 'sponsor': return (d.amt || 0) * S.agency.comm.sponsor * years * c;
     case 'fight': return (d.purse || 0) * rate(S, p, 0) * c;
     default: return 0;
@@ -419,6 +436,7 @@ function analyze(S, a, s) {
       const exp = expectedSalary(p, lg);
       const v = agencyValue(S, a, a.data);
       L.push(`Offre : ${money(a.data.sal)}/an sur ${yrs(a.data.years)} · marché pour son profil ~${money(exp)}/an.`);
+      if (a.data.bonus) L.push(`Prime de signature ${money(a.data.bonus)} (valeur du joueur ${money(p.val || 0)}) : commission de ${money(a.data.bonus * E.bonusRate(S, p))} à la signature.`);
       if (a.type === 'renewal') L.push(`Salaire actuel ${money(p.sal)}/an (${a.data.sal >= p.sal ? '+' : ''}${Math.round((a.data.sal / Math.max(1, p.sal) - 1) * 100)} %).`);
       L.push(`Pour l'agence : ~${money(v / Math.max(1, a.data.years))}/an, ${money(v)} sur le contrat.`);
       if (a.type === 'contract' && a.data.club) L.push(`${S.clubs[a.data.club].name} : niveau ${Math.round(S.clubs[a.data.club].rep)} pour un joueur à ${p.ab}.`);
@@ -487,9 +505,10 @@ function analyze(S, a, s) {
     case 'raise': {
       const st = S.staff[a.data.sid];
       const kept = (st?.perfYear || 0) * (1 - (st?.share || 0));
-      L.push(`${st?.n} a rapporté ${money(kept)} à l'agence cette saison pour ${money((st?.sal || 0) * 12)}/an de salaire.`);
-      const worth = kept > (st?.sal || 0) * 24;
-      k = worth ? (st.share < 0.45 ? 'share' : 'salary') : 'refuse'; verdict = worth ? 'il le mérite' : 'pas justifié';
+      const avg = E.staffList(S, 'agent').reduce((t, x) => t + (x.perfYear || 0), 0) / Math.max(1, E.staffList(S, 'agent').length);
+      L.push(`${st?.n} a rapporté ${money(kept)} à l'agence cette saison (moyenne des agents : ${money(avg * (1 - (st?.share || 0)))}). Il est payé uniquement à la commission (${pct(st?.share || 0)}).`);
+      const worth = kept > 60000 && (st?.perfYear || 0) > avg * 1.2;
+      k = worth ? (st.share < 0.55 ? 'share' : 'bonus') : 'refuse'; verdict = worth ? 'il le mérite' : 'pas justifié';
       break;
     }
     case 'staffct': {
@@ -498,7 +517,7 @@ function analyze(S, a, s) {
       const intern = st.ct?.t === 'stage';
       const needed = st.role === 'agent' && (E.agentClients(S, st.id).length > 0 || E.staffList(S, 'agent').filter((x) => x.id !== st.id && x.lic.some((l) => st.lic.includes(l))).length < 2);
       const d = staffDemand(S, st, intern ? 'cdi' : 'cdd');
-      L.push(`${st.n} : compétence ${staffSkill(st).toFixed(1)}/20, moral ${Math.round(st.mor)}. Demande ${money(d.sal)}/mois${st.role === 'agent' ? ` et ${pct(d.share)}` : ''}.`);
+      L.push(`${st.n} : compétence ${staffSkill(st).toFixed(1)}/20, moral ${Math.round(st.mor)}. Demande ${payText(st, d)}.`);
       if (st.role === 'agent') L.push(`${E.agentClients(S, st.id).length} client(s), ${money(st.perfYear || 0)} de commissions cette saison.`);
       const good = staffSkill(st) + noise() / 2 >= (intern ? 7 : 6.5) || st.post || needed;
       k = good ? (intern ? (st.role === 'agent' ? 'cdd' : 'cdi') : 'cdd') : 'leave'; verdict = good ? 'à garder' : 'on peut s\'en passer';
@@ -556,10 +575,11 @@ function runDelegation(S) {
       if (an.k !== 'leave' && st) {
         const t = an.k === 'cdi' ? 'cdi' : 'cdd';
         const dm = staffDemand(S, st, t);
-        const off = { sal: Math.round(dm.sal * (0.94 + staffSkill(d.s) / 500) / 50) * 50, share: dm.share, years: 3 };
+        const f = 0.94 + staffSkill(d.s) / 500;
+        const off = { sal: Math.round(dm.sal * f / 50) * 50, share: dm.share, bonus: Math.round((dm.bonus || 0) * f / 500) * 500, years: 3 };
         const r = offerContract(S, st.id, off, t);
         logDecision(S, d.who, a, an.k, r.msg);
-        if (r.ok) credit(S, d.who, (dm.sal - off.sal) * 36, 'Économies sur les contrats');
+        if (r.ok) credit(S, d.who, (dm.sal - off.sal) * 36 + ((dm.bonus || 0) - off.bonus), 'Économies sur les contrats');
         else { a.ana.label = 'Il a échoué : à vous de voir'; }
         continue;
       }
@@ -793,6 +813,14 @@ export function migrate(S) {
     if (s.a.lead == null) s.a.lead = clamp(Math.round(staffSkill(s) - 2 + gauss() * 2 + (s.role === 'director' ? 4 : 0)), 1, 20);
     if (!s.ct) s.ct = s.role === 'agent' ? { t: 'cdd', end: Math.max(S.week + 20, (s.hired || 0) + 52 * randi(2, 4)) } : { t: 'cdi' };
     if (s.ct.len) { s.ct.end = (s.hired ?? S.week) + s.ct.len; if (s.ct.end < S.week + 20) s.ct.end = S.week + 20 + randi(0, 52); delete s.ct.len; }
+  }
+  // Agents payés uniquement à la commission (plus de fixe) : leur part augmente un peu en échange
+  if (!S.org.agentComm) {
+    S.org.agentComm = true;
+    for (const s of [...Object.values(S.staff), ...(S.market || [])]) {
+      if (s.role !== 'agent' || s.ct?.t === 'stage') continue;
+      s.sal = 0; s.share = clamp(Math.round((s.share + 0.05) * 100) / 100, 0.15, 0.6);
+    }
   }
   for (const s of S.market || []) { if (s.a.lead == null) s.a.lead = clamp(Math.round(staffSkill(s) - 2), 1, 20); s.ct = s.ct || (s.role === 'agent' ? { t: 'cdd', len: 104 } : { t: 'cdi' }); }
   // Anciens directeurs de division sans poste : on les affecte

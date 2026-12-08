@@ -329,8 +329,8 @@ export function genStaff(S, role, quality = 9, opts = {}) {
   if (opts.intern) { s.level = 'junior'; s.age = randi(20, 24); }
   if (role === 'agent' && q >= 12 && chance(0.25)) s.lic = [...new Set([s.lic[0], pick(SPORT_IDS)])];
   const skill = (s.a.neg + s.a.net + s.a.det + s.a.rig + s.a.rel) / 5;
-  s.sal = staffSalary(s, city); // salaire mensuel fixe
-  s.share = role === 'agent' ? clamp(Math.round((0.25 + skill / 60 + (s.a.amb - 10) / 100) * 100) / 100, 0.2, 0.55) : 0;
+  s.sal = staffSalary(s, city); // salaire mensuel fixe (0 pour les agents : commission uniquement)
+  s.share = role === 'agent' ? clamp(Math.round((0.27 + skill / 60 + (s.a.amb - 10) / 100) * 100) / 100, 0.2, 0.55) : 0;
   s.sport = s.lic[0] || null;
   // Contrat : CDD de 2 à 4 ans pour les agents, CDI pour les autres, stage de 6 mois pour les stagiaires
   if (opts.intern) { s.sal = Math.round(rand(700, 1100) / 50) * 50; s.share = role === 'agent' ? 0.1 : 0; s.ct = { t: 'stage', len: 26 }; }
@@ -339,8 +339,7 @@ export function genStaff(S, role, quality = 9, opts = {}) {
 }
 
 // Salaire fixe mensuel selon le rôle, le niveau (junior / confirmé / senior) et la compétence.
-// Agents : 2 000-2 500 pour un débutant peu connu, 2 700-3 600 pour un confirmé, 3 800-5 000 pour une pointure,
-// plus leur part des commissions. Le coût de la vie de la ville joue un peu, sans descendre sous le plancher.
+// Les agents n'ont pas de fixe (barème gardé pour référence) : ils vivent de leur part des commissions. Le coût de la vie de la ville joue un peu, sans descendre sous le plancher.
 const SAL_RANGE = {
   agent: { junior: [2000, 2500], 'confirmé': [2700, 3600], senior: [3800, 5000] },
   scout: { junior: [1900, 2300], 'confirmé': [2400, 3000], senior: [3100, 3800] },
@@ -355,6 +354,7 @@ const SAL_RANGE = {
 };
 const SKILL_SPAN = { junior: [5, 10], 'confirmé': [8, 14], senior: [12, 18] };
 export function staffSalary(s, city) {
+  if (s.role === 'agent') return 0; // les agents sont payés uniquement à la commission
   const R = SAL_RANGE[s.role] || SAL_RANGE.scout;
   const [lo, hi] = R[s.level] || R['confirmé'];
   const [a, b] = SKILL_SPAN[s.level] || SKILL_SPAN['confirmé'];

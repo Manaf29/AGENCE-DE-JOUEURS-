@@ -148,7 +148,38 @@ function confirmSheet(title, text, act, a, label = 'Confirmer', cls = 'primary')
 }
 
 // ---------- Rendu principal ----------
+// Rangées de filtres (chips) : garder leur position horizontale d'un rendu à l'autre
+// et toujours montrer le filtre sélectionné, même s'il est au bout de la rangée.
+const chipKey = (row, i) => { const b = row.querySelector('[data-a]'); const a = b?.dataset.a || ''; return `${b?.dataset.act || ''}:${a.includes(':') ? a.split(':')[0] : a.split('|')[0]}:${i}`; };
+function saveChips() {
+  const m = {};
+  document.querySelectorAll('.chips').forEach((row, i) => { m[chipKey(row, i)] = row.scrollLeft; });
+  return m;
+}
+let lastChip = null; // filtre sur lequel on vient de cliquer (action + argument)
+function showChip(row, chip) {
+  const l = chip.offsetLeft - row.offsetLeft; const r = l + chip.offsetWidth;
+  if (l < row.scrollLeft + 8) row.scrollLeft = Math.max(0, l - 24);
+  else if (r > row.scrollLeft + row.clientWidth - 8) row.scrollLeft = r - row.clientWidth + 24;
+}
+function restoreChips(m) {
+  const clicked = lastChip; lastChip = null;
+  document.querySelectorAll('.chips').forEach((row, i) => {
+    const k = chipKey(row, i);
+    const known = m[k] != null;
+    if (known) row.scrollLeft = m[k];
+    // Le filtre cliqué reste visible ; à l'ouverture d'une page, on montre le filtre actif
+    const chip = (clicked && [...row.querySelectorAll('[data-act]')].find((b) => `${b.dataset.act}|${b.dataset.a}` === clicked || (b.classList.contains('on') && `${b.dataset.act}|${(b.dataset.a || '').split(':')[0]}` === clicked.split(':')[0])))
+      || (!known ? row.querySelector('.chip.on') : null);
+    if (chip) showChip(row, chip);
+  });
+}
 export function render() {
+  const chips = saveChips();
+  renderInner();
+  restoreChips(chips);
+}
+function renderInner() {
   if (S) setCurrency(S.settings.currency);
   document.documentElement.classList.toggle('light', S?.settings.theme === 'light');
   applyAccent(S?.settings.accent);
@@ -603,8 +634,8 @@ const VIEWS = {
     let html = back() + `<div class="hero"><div class="big">${ROLES[s.role].icon}</div><h1>${esc(s.n)}</h1><div class="muted">${flag(s.nat)} ${ROLES[s.role].name} ${s.level} · ${s.age} ans</div>
       <div style="margin-top:6px">${s.lic.map((l) => `<span class="pill gold">Licence ${SPORTS[l].name}</span>`).join(' ')}${s.training ? `<span class="pill info">Formation ${SPORTS[s.training.sport].name} jusqu'au ${fmtDate(s.training.until)}</span>` : ''}</div></div>`;
     html += `<div class="card"><div class="grid2">
-      <div class="kv"><small>Salaire</small><b>${money(s.sal)}/mois</b></div>
-      ${s.role === 'agent' ? `<div class="kv"><small>Part des commissions</small><b>${pct(s.share)}</b></div>` : `<div class="kv"><small>Compétence</small><b>${staffSkill(s).toFixed(1)}/20</b></div>`}
+      ${s.role === 'agent' ? `<div class="kv"><small>Rémunération</small><b>${s.sal ? `${money(s.sal)}/mois (stage)` : 'Commission seule'}</b></div>` : `<div class="kv"><small>Salaire</small><b>${money(s.sal)}/mois</b></div>`}
+      ${s.role === 'agent' ? `<div class="kv"><small>Part des commissions</small><b>${pct(s.share)}</b></div><div class="kv"><small>Gagné cette saison</small><b>${money(ORG.agentIncome(s))}</b></div>` : `<div class="kv"><small>Compétence</small><b>${staffSkill(s).toFixed(1)}/20</b></div>`}
       <div class="kv"><small>Moral</small><b class="${s.mor < 35 ? 'neg' : s.mor > 70 ? 'pos' : ''}">${Math.round(s.mor)}/100</b></div>
       <div class="kv"><small>Contrat</small><b>${ORG.ctLabel(s)}</b></div>
       <div class="kv"><small>Poste</small><b>${s.post ? esc(ORG.postLabel(s.post)) : ROLES[s.role].exec ? '<span class="neg">Sans affectation</span>' : ROLES[s.role].name}</b></div>
@@ -613,7 +644,7 @@ const VIEWS = {
     </div></div>`;
     html += sec('Attributs') + `<div class="card">${attrRows(s, false)}</div>`;
     if (s.course) html += `<div class="tip">🎓 En formation : ${COURSES[s.course.id].name}, jusqu'au ${fmtDate(s.course.until)} (${COURSES[s.course.id].desc}).</div>`;
-    if (s.role === 'agent') html += `<div class="small muted" style="margin:0 4px 10px">Rémunération : salaire fixe + part des commissions. Clause de non-sollicitation : s'il part, ses clients restent à l'agence.</div>`;
+    if (s.role === 'agent') html += `<div class="small muted" style="margin:0 4px 10px">Rémunération : uniquement sa part des commissions (salaires des clients, transferts, primes de signature, sponsoring), sans salaire fixe. Clause de non-sollicitation : s'il part, ses clients restent à l'agence.</div>`;
     html += sec('Carrière') + `<div class="btns">${btn('⬆️ Promouvoir / nommer', 'promoSheet', sid, 'primary')}${btn('📄 Contrat', 'ctSheet', sid)}${!s.course && !s.training ? btn('🎓 Formation', 'courseSheet', sid) : ''}${s.post ? btn('Retirer du poste', 'askUnassign', sid, 'ghost') : ''}</div>`;
     if (cl.length) html += sec('Portefeuille') + `<div class="list">${cl.map((p) => playerItem(p)).join('')}</div>`;
     const other = SPORT_IDS.filter((x) => !s.lic.includes(x));
@@ -631,8 +662,8 @@ const VIEWS = {
       <div class="btns">${btn('🎯 Chasseur de têtes (15 k€)', 'hunter', '', 'primary')}</div></div>
       <div class="chips">${[['all', 'Tous'], ...Object.entries(ROLES).map(([k, r]) => [k, r.plural])].map(([k, l]) => `<button class="chip ${F.hire === k ? 'on' : ''}" data-act="f" data-a="hire:${k}">${l}</button>`).join('')}</div>
       <div class="list">${list.map((c) => `<div class="item" data-act="cand" data-a="${c.id}"><div class="av">${ROLES[c.role].icon}<span class="fl">${flag(c.nat)}</span></div>
-        <div class="t"><b>${esc(c.n)}${c.interviewed ? ' ✔︎' : ''}</b><small>${c.ct?.t === 'stage' ? '<span class="pill info">stage 6 mois</span> ' : ''}${ROLES[c.role].name} ${c.level} · ${c.lic.map((l) => SPORTS[l].icon).join('')} · ${c.age} ans · ${c.ct?.t === 'cdd' ? `CDD ${Math.round((c.ct.len || 104) / 52)} ans` : c.ct?.t === 'stage' ? 'stage' : 'CDI'}</small></div>
-        <div class="r"><b>${money(c.sal)}</b><small>/mois${c.role === 'agent' ? ` · ${pct(c.share)}` : ''}</small></div></div>`).join('') || '<div class="empty">Aucun candidat.</div>'}</div>`;
+        <div class="t"><b>${esc(c.n)}${c.interviewed ? ' ✔︎' : ''}</b><small>${c.ct?.t === 'stage' ? '<span class="pill info">stage 6 mois</span> ' : ''}${c.from ? `<span class="pill">chez ${esc(c.from)}</span> ` : ''}${ROLES[c.role].name} ${c.level} · ${c.lic.map((l) => SPORTS[l].icon).join('')} · ${c.age} ans · ${c.ct?.t === 'cdd' ? `CDD ${Math.round((c.ct.len || 104) / 52)} ans` : c.ct?.t === 'stage' ? 'stage' : 'CDI'}</small></div>
+        <div class="r">${c.role === 'agent' && !c.sal ? `<b>${pct(c.share)}</b><small>commission</small>` : `<b>${money(c.sal)}</b><small>/mois${c.role === 'agent' ? ` · ${pct(c.share)}` : ''}</small>`}</div></div>`).join('') || '<div class="empty">Aucun candidat.</div>'}</div>`;
   },
 
   divisions() {
@@ -710,7 +741,7 @@ const VIEWS = {
     };
     html += tbl(`Mois en cours (${fmtMonthKey(cur)})`, L) + tbl(`Mois précédent (${fmtMonthKey(cur - 1)})`, prev);
     const ags = E.staffList(S, 'agent');
-    if (ags.length) html += sec('Rentabilité par agent (saison)') + `<div class="card"><table class="t">${ags.map((a) => `<tr><td>${esc(a.n)}</td><td>${money((a.perfYear || 0) * (1 - a.share) - a.sal * Math.max(1, weekOfYear(S.week)) / 4.33, { plus: true })}</td></tr>`).join('')}</table><div class="small muted" style="margin-top:6px">Commissions gardées par l'agence moins le salaire fixe.</div></div>`;
+    if (ags.length) html += sec('Rentabilité par agent (saison)') + `<div class="card"><table class="t">${ags.map((a) => `<tr><td>${esc(a.n)}</td><td>${money((a.perfYear || 0) * (1 - a.share) - a.sal * Math.max(1, weekOfYear(S.week)) / 4.33, { plus: true })}</td></tr>`).join('')}</table><div class="small muted" style="margin-top:6px">Commissions gardées par l'agence (les agents n'ont pas de fixe).</div></div>`;
     return html;
   },
 
@@ -874,7 +905,9 @@ const VIEWS = {
         • <b>Sports d'équipe</b> (football, basket, NFL, MLB, sport auto) : un pourcentage du salaire, versé chaque mois (football 3-5 %, basket 4 %, NFL 3 %, MLB 5 %, pilotes 10-20 %). En football s'ajoute une commission sur l'indemnité de transfert.<br>
         • <b>Tennis</b> : un pourcentage des gains de chaque tournoi, encaissé à la fin du tournoi.<br>
         • <b>Boxe et MMA</b> : un pourcentage de la bourse (et de la prime de victoire), encaissé le soir du combat.<br>
-        • <b>Sponsoring</b> (tous sports) : 10 à 20 % du contrat, chaque mois.`) +
+        • <b>Sponsoring</b> (tous sports) : 10 à 20 % du contrat, chaque mois.<br>
+        • <b>Primes de signature</b> : un joueur libre ne coûte pas d'indemnité de transfert au club, qui lui verse donc une prime de signature, souvent élevée (selon sa valeur et son salaire). L'agence touche sa commission dessus le jour de la signature, et elle se négocie comme le salaire.<br><br>
+        Les <b>agents n'ont pas de salaire fixe</b> : ils vivent uniquement de leur part des commissions. Pour en recruter un, on paie une prime d'arrivée, plus une indemnité au concurrent si on le débauche. Ils demandent une revalorisation au plus une fois par an, et seulement après une très bonne saison.`) +
       q('🏟️ Les sports', `• <b>Football</b> : mercatos d'été et d'hiver, transferts avec indemnités, sélections nationales.<br>
         • <b>Basket, NFL, MLB</b> : pas d'indemnités ; les joueurs changent d'équipe en fin de contrat (agence libre). Les jeunes arrivent par la <b>draft</b> (NBA fin juin, NFL fin avril, MLB mi-juillet) : signez des universitaires avant !<br>
         • <b>Sport auto</b> : 22 baquets en F1, 22 en F2, deux par écurie. Les contrats se terminent après le dernier Grand Prix.<br>
@@ -979,7 +1012,7 @@ function staffItem(s) {
   const ct = s.ct?.t === 'stage' ? '<span class="pill info">stage</span>' : s.ct?.t === 'cdd' ? `<span class="pill ${s.ct.end - S.week <= 10 ? 'bad' : ''}">CDD → ${fmtDate(s.ct.end)}</span>` : '';
   return `<div class="item" data-act="push" data-a="staffd:${s.id}"><div class="av">${ROLES[s.role].icon}<span class="fl">${flag(s.nat)}</span></div>
     <div class="t"><b>${esc(s.n)}${s.course ? ' 🎓' : ''}</b><small>${s.post ? `<b>${esc(ORG.postLabel(s.post))}</b> · ` : ROLES[s.role].exec ? '<span class="neg">sans affectation</span> · ' : ''}${s.level} · ${s.lic.map((l) => SPORTS[l].icon).join('')} · ${cl} ${ct}</small></div>
-    <div class="r"><b class="${s.mor < 35 ? 'neg' : ''}">${s.mor < 35 ? '😟' : s.mor > 70 ? '😀' : '🙂'} ${Math.round(s.mor)}</b><small>${money(s.sal)}/m</small></div></div>`;
+    <div class="r"><b class="${s.mor < 35 ? 'neg' : ''}">${s.mor < 35 ? '😟' : s.mor > 70 ? '😀' : '🙂'} ${Math.round(s.mor)}</b><small>${s.role === 'agent' && !s.sal ? `${pct(s.share)} comm.` : `${money(s.sal)}/m`}</small></div></div>`;
 }
 function attrRows(s, fuzzy) {
   const keys = ['neg', 'net', 'det', 'rig', 'rel', 'lead', 'amb', 'loy'];
@@ -1058,7 +1091,7 @@ function negoSheet(aid) {
   const N = a.neg; const p = S.players[a.data.pid];
   const party = E.negoParty(S, a);
   negUI = { aid, ask: {} };
-  const info = { fee: ['Indemnité de transfert', 10000], sal: ['Salaire annuel du joueur', 1000], amt: ['Montant annuel du contrat', 1000], purse: ['Bourse du combat', 1000] };
+  const info = { fee: ['Indemnité de transfert', 10000], sal: ['Salaire annuel du joueur', 1000], amt: ['Montant annuel du contrat', 1000], purse: ['Bourse du combat', 1000], bonus: ['Prime de signature', 1000] };
   const ref = a.type === 'fight' ? `Bourse habituelle à son niveau : <b>${money(fightPurse(p))}</b>${a.data.title ? ' · combat pour le titre' : ''}` : a.type === 'transfer' ? `Valeur marchande : <b>${money(p.val)}</b> · salaire actuel : <b>${money(p.sal)}</b>/an` : a.type === 'sponsor' ? `Notre commission : ${pct(S.agency.comm.sponsor)}` : p ? `Salaire actuel : <b>${p.sal ? money(p.sal) + '/an' : 'aucun'}</b>` : '';
   const sliders = Object.keys(N.cur).map((k) => {
     const cur = N.cur[k];
@@ -1104,11 +1137,22 @@ function apprCard(a) {
 }
 
 // ---------- Actions ----------
-function push(v, a) { nav.stack.push({ v, a }); render(); window.scrollTo(0, 0); }
+// Navigation : on mémorise la position de défilement de chaque page pour y revenir avec « Retour »
+function push(v, a) {
+  const top = nav.stack[nav.stack.length - 1];
+  if (top) top.y = window.scrollY; else nav.y = window.scrollY;
+  nav.stack.push({ v, a }); render(); window.scrollTo(0, 0);
+}
+function restoreY(y) {
+  if (!y) { window.scrollTo(0, 0); return; }
+  window.scrollTo(0, y);
+  requestAnimationFrame(() => { if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y); });
+  setTimeout(() => { if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y); }, 120); // images chargées entre-temps
+}
 const A = {
   tab(t) { nav = { tab: t, stack: [] }; render(); window.scrollTo(0, 0); },
   push(arg) { const [v, a] = arg.split(':'); push(v, a); },
-  back() { nav.stack.pop(); render(); },
+  back() { nav.stack.pop(); render(); const top = nav.stack[nav.stack.length - 1]; restoreY(top ? top.y : nav.y); },
   closeSheet,
   f(arg) { const [k, v] = arg.split(':'); F[k] = v === 'true' ? true : v === 'false' ? false : v; render(); },
   hideTip() { S.tutorial = false; render(); },
@@ -1263,8 +1307,9 @@ const A = {
     if (!c) return;
     sheet(`<h2>${ROLES[c.role].icon} ${esc(c.n)}</h2><div class="muted small">${flag(c.nat)} ${ROLES[c.role].name} ${c.level} · ${c.age} ans · ${c.lic.map((l) => `licence ${SPORTS[l].name}`).join(', ') || 'pas de licence requise'}</div>
       <div class="card" style="margin-top:10px">${attrRows(c, !c.interviewed)}</div>
-      <div class="grid2"><div class="kv"><small>Salaire demandé</small><b>${money(c.sal)}/mois</b></div>${c.role === 'agent' ? `<div class="kv"><small>Part des commissions</small><b>${pct(c.share)}</b></div>` : ''}</div>
-      <div class="small muted" style="margin-top:8px">Contrat : ${c.ct?.t === 'cdd' ? `CDD de ${Math.round((c.ct.len || 104) / 52)} ans, renouvelable` : c.ct?.t === 'stage' ? 'stage de 6 mois, à la fin vous pourrez lui proposer un contrat' : 'CDI'}. ${ROLES[c.role].exec ? `Cadre dirigeant : il prendra un poste vacant de ${ROLES[c.role].name.toLowerCase()} s'il y en a un.` : ''}<br>Frais d'embauche : ${money(c.sal * 0.5)}. ${!c.interviewed ? 'Les compétences sont estimées tant que vous ne l\'avez pas reçu en entretien.' : ''}</div>
+      <div class="grid2">${c.role === 'agent' && !c.sal ? `<div class="kv"><small>Rémunération</small><b>Commission seule</b></div>` : `<div class="kv"><small>Salaire demandé</small><b>${money(c.sal)}/mois</b></div>`}${c.role === 'agent' ? `<div class="kv"><small>Part des commissions</small><b>${pct(c.share)}</b></div>` : ''}${c.prime ? `<div class="kv"><small>Prime d'arrivée</small><b>${money(c.prime)}</b></div>` : ''}${c.from ? `<div class="kv"><small>Indemnité à ${esc(c.from)}</small><b>${money(c.buyout)}</b></div>` : ''}</div>
+      ${c.from ? `<div class="small" style="margin-top:6px">🤝 En poste chez ${esc(c.from)} : pour le débaucher, l'agence paie une indemnité de libération.</div>` : ''}
+      <div class="small muted" style="margin-top:8px">Contrat : ${c.ct?.t === 'cdd' ? `CDD de ${Math.round((c.ct.len || 104) / 52)} ans, renouvelable` : c.ct?.t === 'stage' ? 'stage de 6 mois, à la fin vous pourrez lui proposer un contrat' : 'CDI'}. ${ROLES[c.role].exec ? `Cadre dirigeant : il prendra un poste vacant de ${ROLES[c.role].name.toLowerCase()} s'il y en a un.` : ''}<br>Frais d'embauche : ${money(E.hireCost(c))}${c.role === 'agent' && c.ct?.t !== 'stage' ? " (aucun salaire fixe ensuite : il touche sa part des commissions)" : ''}. ${!c.interviewed ? 'Les compétences sont estimées tant que vous ne l\'avez pas reçu en entretien.' : ''}</div>
       <div class="btns">${!c.interviewed ? btn('🗣️ Entretien (1 PA)', 'interview', cid, '', S.boss.ap < 1) : ''}${btn('Embaucher', 'hire', cid, 'primary')}</div>`);
   },
   interview(cid) { toast(E.bossInterview(S, cid)); render(); A.cand(cid); },
@@ -1354,20 +1399,22 @@ const A = {
   ctSheet(sid) {
     const s = S.staff[sid]; if (!s) return;
     const type = s.ct?.t === 'cdi' ? null : ctUI.sid === sid ? ctUI.type : (s.role === 'agent' ? 'cdd' : 'cdi');
-    if (!type) return sheet(`<h2>📄 Contrat de ${esc(s.n)}</h2><p class="muted">CDI depuis le ${fmtDate(s.hired)}. ${money(s.sal)}/mois${s.role === 'agent' ? ` + ${pct(s.share)} des commissions` : ''}.<br>Pour une augmentation, utilisez la promotion ou attendez sa demande.</p><div class="btns">${btn('Fermer', 'closeSheet', '', 'ghost')}</div>`);
+    if (!type) return sheet(`<h2>📄 Contrat de ${esc(s.n)}</h2><p class="muted">CDI depuis le ${fmtDate(s.hired)}. ${s.role === 'agent' ? `${pct(s.share)} des commissions, sans fixe` : `${money(s.sal)}/mois`}.<br>Pour une augmentation, utilisez la promotion ou attendez sa demande.</p><div class="btns">${btn('Fermer', 'closeSheet', '', 'ghost')}</div>`);
     const d = ORG.staffDemand(S, s, type);
-    if (ctUI.sid !== sid) Object.assign(ctUI, { sid, type, sal: d.sal, share: d.share });
+    if (ctUI.sid !== sid) Object.assign(ctUI, { sid, type, sal: d.sal, share: d.share, bonus: d.bonus || 0 });
+    const ag = s.role === 'agent';
     const ch = Math.round(ORG.acceptChance(S, s, ctUI, type) * 100);
-    sheet(`<h2>📄 Contrat de ${esc(s.n)}</h2><div class="small muted">Aujourd'hui : ${ORG.ctLabel(s)} · ${money(s.sal)}/mois${s.role === 'agent' ? ` + ${pct(s.share)}` : ''}.<br>Sa demande : <b>${money(d.sal)}/mois${s.role === 'agent' ? ` + ${pct(d.share)}` : ''}</b>.</div>
+    sheet(`<h2>📄 Contrat de ${esc(s.n)}</h2><div class="small muted">Aujourd'hui : ${ORG.ctLabel(s)} · ${ag ? (s.sal ? `${money(s.sal)}/mois de stage + ${pct(s.share)}` : `${pct(s.share)} des commissions`) : `${money(s.sal)}/mois`}.<br>Sa demande : <b>${ORG.payText(s, d)}</b>.</div>
       <div class="chips" style="margin-top:8px">${[['cdd', 'CDD 3 ans'], ['cdi', 'CDI']].map(([k, l]) => `<button class="chip ${type === k ? 'on' : ''}" data-act="ctType" data-a="${sid}|${k}">${l}</button>`).join('')}</div>
-      <div class="negk"><span>Salaire proposé</span><b id="ct-sal">${money(ctUI.sal)}/mois</b></div>
-      <input type="range" min="${Math.round(d.sal * 0.7 / 50) * 50}" max="${Math.round(d.sal * 1.3 / 50) * 50}" step="50" value="${ctUI.sal}" data-in="ctSal">
+      ${ag ? `<div class="negk"><span>Prime de signature</span><b id="ct-bonus">${money(ctUI.bonus)}</b></div>
+      <input type="range" min="0" max="${Math.max(5000, Math.round(d.bonus * 1.6 / 500) * 500)}" step="500" value="${ctUI.bonus}" data-in="ctBonus">` : `<div class="negk"><span>Salaire proposé</span><b id="ct-sal">${money(ctUI.sal)}/mois</b></div>
+      <input type="range" min="${Math.round(d.sal * 0.7 / 50) * 50}" max="${Math.round(d.sal * 1.3 / 50) * 50}" step="50" value="${ctUI.sal}" data-in="ctSal">`}
       ${s.role === 'agent' ? `<div class="negk"><span>Part des commissions</span><b id="ct-share">${pct(ctUI.share)}</b></div><input type="range" min="10" max="60" step="1" value="${Math.round(ctUI.share * 100)}" data-in="ctShare">` : ''}
       <div class="small" id="ct-ch">Chance qu'il accepte : <b>${ch} %</b></div>
       <div class="btns">${btn('Proposer', 'doCt', sid, 'primary')}${btn('Annuler', 'closeSheet', '', 'ghost')}</div>`);
   },
-  ctType(arg) { const [sid, t] = arg.split('|'); const s = S.staff[sid]; const d = ORG.staffDemand(S, s, t); Object.assign(ctUI, { sid, type: t, sal: d.sal, share: d.share }); A.ctSheet(sid); },
-  doCt(sid) { const r = ORG.offerContract(S, sid, { sal: ctUI.sal, share: ctUI.share, years: 3 }, ctUI.type); ctUI.sid = null; closeSheet(); toast(r.msg); save(); render(); },
+  ctType(arg) { const [sid, t] = arg.split('|'); const s = S.staff[sid]; const d = ORG.staffDemand(S, s, t); Object.assign(ctUI, { sid, type: t, sal: d.sal, share: d.share, bonus: d.bonus || 0 }); A.ctSheet(sid); },
+  doCt(sid) { const r = ORG.offerContract(S, sid, { sal: ctUI.sal, share: ctUI.share, bonus: ctUI.bonus || 0, years: 3 }, ctUI.type); ctUI.sid = null; closeSheet(); toast(r.msg); save(); render(); },
 
   // Entreprise
   askRaise(oid) {
@@ -1429,6 +1476,7 @@ const IN = {
   loanAmt(v) { loanAmt = Number(v); const l = document.getElementById('loan-v'); if (l) l.textContent = money(loanAmt); const el = document.querySelector('[data-in="loanAmt"]'); const m = document.getElementById('loan-m'); if (m && el) m.textContent = `Mensualité : ${money(B.annuity(loanAmt, Number(el.dataset.rate), Number(el.dataset.years) * 12))}`; },
   mktBudget(v) { S.org.mkt.budget = Number(v); const l = document.getElementById('mkt-v'); if (l) l.textContent = money(Number(v)); save(); },
   ctSal(v) { ctUI.sal = Number(v); const l = document.getElementById('ct-sal'); if (l) l.textContent = `${money(ctUI.sal)}/mois`; ctChance(); },
+  ctBonus(v) { ctUI.bonus = Number(v); const l = document.getElementById('ct-bonus'); if (l) l.textContent = money(ctUI.bonus); ctChance(); },
   ctShare(v) { ctUI.share = Number(v) / 100; const l = document.getElementById('ct-share'); if (l) l.textContent = pct(ctUI.share); ctChance(); },
   bossSalary(v) { S.boss.salary = Number(v); debounceRender(); },
   theme(v) { S.settings.theme = v; save(); render(); },
@@ -1451,6 +1499,7 @@ export function init() {
     const el = e.target.closest('[data-act]');
     if (!el || el.disabled) return;
     const fn = A[el.dataset.act];
+    if (el.closest('.chips')) lastChip = `${el.dataset.act}|${el.dataset.a ?? ''}`;
     if (fn) { e.preventDefault(); fn(el.dataset.a ?? '', el); }
   });
   const onInput = (e) => {

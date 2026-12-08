@@ -62,6 +62,10 @@ export function commPreview(S, type, p, d = {}) {
     const rate = salaryCommissionRate(S, p, 0);
     lines.push(split(S, p, expectedEarnings(p) * rate, `Commission estimée sur ${COMMISSION_RULES[p.sp].base} (${pct(rate, 1)})`, '/an'));
   }
+  if (type === 'contract' && d.bonus) {
+    const rate = bonusRate(S, p);
+    lines.push(split(S, p, d.bonus * rate, `Commission sur la prime de signature de ${money(d.bonus)} (${pct(rate, 1)}), versée à la signature`));
+  }
   if (type === 'fight' && d.purse) {
     const rate = salaryCommissionRate(S, p, 0);
     lines.push(split(S, p, d.purse * rate, `Commission sur la bourse (${pct(rate, 1)})`));
@@ -245,13 +249,24 @@ export function releaseClient(S, p, reason = '', toRival = null) {
 // ---------- Négociations ----------
 // Le club (ou la marque) a une limite cachée. On peut la chercher en plusieurs allers-retours ;
 // trop demander ou trop insister fait claquer la porte.
-const NEGO_KEYS = { transfer: ['fee', 'sal'], contract: ['sal'], renewal: ['sal'], sponsor: ['amt'], fight: ['purse'] };
+const NEGO_KEYS = { transfer: ['fee', 'sal'], contract: ['sal', 'bonus'], renewal: ['sal'], sponsor: ['amt'], fight: ['purse'] };
+// Champs négociables présents dans ce dossier (les anciens dossiers n'ont pas de prime de signature)
+const nKeys = (a) => (NEGO_KEYS[a.type] || []).filter((k) => a.data[k] != null);
+// Prime de signature d'un joueur libre : elle compense l'absence d'indemnité de transfert.
+// Elle dépend du salaire et surtout de la valeur du joueur.
+export function signingBonus(p, sal) {
+  const byVal = (p.sp === 'foot' ? 0.18 : p.sp === 'auto' ? 0.04 : 0.1) * (p.val || 0);
+  return Math.round(Math.max(sal * rand(0.35, 0.8), byVal * rand(0.7, 1.3)) / 1000) * 1000;
+}
+// Taux de commission de l'agence sur une prime de signature
+export const bonusRate = (S, p) => (p.sp === 'foot' ? S.agency.comm.footTransfer : salaryCommissionRate(S, p, p.sal || 0) || COMMISSION_RULES[p.sp].salaryDefault);
 const negoRound = (k, v) => (k === 'fee' ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
 export const negoParty = (S, a) => (a.type === 'sponsor' ? a.data.brand : a.type === 'fight' ? a.data.promoter : S.clubs[a.data.buyer || a.data.club || S.players[a.data.pid]?.club]?.name || 'Le club');
 export function negoText(a, o) {
   if (a.type === 'transfer') return `${money(o.fee)} d'indemnité · ${money(o.sal)}/an`;
   if (a.type === 'sponsor') return `${money(o.amt)}/an`;
   if (a.type === 'fight') return `${money(o.purse)} de bourse`;
+  if (a.type === 'contract' && o.bonus != null) return `${money(o.sal)}/an · prime ${money(o.bonus)}`;
   return `${money(o.sal)}/an`;
 }
 function negoLimits(S, a) {
@@ -267,6 +282,7 @@ function negoLimits(S, a) {
   } else if (a.type === 'sponsor') lim.amt = negoRound('amt', d.amt * (room() + 0.1));
   else if (a.type === 'fight') lim.purse = negoRound('purse', d.purse * room());
   else lim.sal = negoRound('sal', d.sal * room());
+  if (a.type === 'contract' && d.bonus != null) lim.bonus = negoRound('bonus', d.bonus * (room() + 0.15));
   if (a.orig) for (const k of Object.keys(lim)) lim[k] = Math.max(lim[k], a.data[k]);
   return lim;
 }
@@ -277,8 +293,8 @@ export function preNego(S, a, skill) {
   const lim = negoLimits(S, a);
   const share = clamp(0.15 + skill / 20 * 0.5 + gauss() * 0.08, 0.08, 0.75);
   const before = {}; const after = {};
-  for (const k of NEGO_KEYS[a.type]) { before[k] = a.data[k]; after[k] = Math.max(a.data[k], negoRound(k, a.data[k] + (lim[k] - a.data[k]) * share)); }
-  if (NEGO_KEYS[a.type].every((k) => after[k] === before[k])) return null;
+  for (const k of nKeys(a)) { before[k] = a.data[k]; after[k] = Math.max(a.data[k], negoRound(k, a.data[k] + (lim[k] - a.data[k]) * share)); }
+  if (nKeys(a).every((k) => after[k] === before[k])) return null;
   a.orig = before;
   Object.assign(a.data, after);
   return { before, after };
@@ -309,7 +325,7 @@ function agentNego(S, a, boss = false) {
   if (chance(clamp(0.16 - skill / 150, 0.02, 0.15))) { negoWalk(S, a); return { msg: `${ag?.n || 'Votre agent'} a trop tiré sur la corde : ${party} se retire.` }; }
   const share = clamp(0.15 + skill / 20 * 0.65 + gauss() * 0.1, 0.05, 0.95);
   const vals = {};
-  for (const k of NEGO_KEYS[a.type]) vals[k] = negoRound(k, a.data[k] + (lim[k] - a.data[k]) * share);
+  for (const k of nKeys(a)) vals[k] = negoRound(k, a.data[k] + (lim[k] - a.data[k]) * share);
   const before = negoText(a, a.data);
   if (p && a.type !== 'sponsor') p.sat = clamp(p.sat + 4, 0, 100);
   return negoClose(S, a, vals, `${ag?.n || 'Votre agent'} obtient ${negoText(a, vals)} (offre initiale : ${before}).`);
@@ -321,7 +337,7 @@ export function negoStart(S, aid) {
   if (a.neg) return { ok: true };
   if (S.boss.vacation > 0) return { msg: 'Vous êtes en vacances.' };
   if (!spendAP(S)) return { msg: 'Pas assez de points d\'action.' };
-  const cur = Object.fromEntries(NEGO_KEYS[a.type].map((k) => [k, a.data[k]]));
+  const cur = Object.fromEntries(nKeys(a).map((k) => [k, a.data[k]]));
   a.neg = { cur, lim: negoLimits(S, a), round: 0, pat: randi(2, 4), last: false, log: [`${negoParty(S, a)} propose : ${negoText(a, cur)}.`] };
   return { ok: true };
 }
@@ -423,10 +439,21 @@ const HANDLERS = {
     return { msg: 'Offre refusée.' };
   },
   contract(S, a, opt) { // contrat pour un joueur libre (ou agence libre basket / draft)
-    const { pid, club, sal, years } = a.data;
+    const { pid, club, sal, years, bonus } = a.data;
     const p = S.players[pid];
     if (!p || p.ag !== 'P') return {};
-    if (opt === 'accept') { doTransfer(S, p, club, 0, sal, years); p.sat = clamp(p.sat + 8, 0, 100); return { msg: `${p.n} signe à ${S.clubs[club].name}.` }; }
+    if (opt === 'accept') {
+      doTransfer(S, p, club, 0, sal, years);
+      let extra = '';
+      if (bonus) {
+        // Prime de signature versée par le club au joueur : l'agence touche sa commission dessus
+        const c = Math.round(bonus * bonusRate(S, p));
+        collectCommission(S, 'Commissions primes de signature', c, p);
+        extra = ` Prime de signature : ${money(bonus)} (commission agence ${money(c)}).`;
+      }
+      p.sat = clamp(p.sat + (bonus ? 10 : 8), 0, 100);
+      return { msg: `${p.n} signe à ${S.clubs[club].name}.${extra}` };
+    }
     if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
     return { msg: 'Proposition déclinée.' };
   },
@@ -483,8 +510,13 @@ const HANDLERS = {
     if (!s) return {};
     s.raiseAsked = S.week;
     if (opt === 'share') { s.share = Math.min(0.6, s.share + 0.05); s.mor = clamp(s.mor + 20, 0, 100); return { msg: `${s.n} garde désormais ${pct(s.share)} des commissions.` }; }
-    if (opt === 'salary') { s.sal = Math.round(s.sal * 1.15 / 50) * 50; s.mor = clamp(s.mor + 15, 0, 100); return { msg: `Salaire porté à ${money(s.sal)}/mois.` }; }
-    if (opt === 'promo') { s.level = s.level === 'junior' ? 'confirmé' : 'senior'; s.sal = Math.round(s.sal * 1.08 / 50) * 50; s.mor = clamp(s.mor + 12, 0, 100); return { msg: `${s.n} est promu ${s.level}.` }; }
+    if (opt === 'salary') { s.sal = Math.round(s.sal * 1.15 / 50) * 50; s.mor = clamp(s.mor + 15, 0, 100); return { msg: `Salaire porté à ${money(s.sal)}/mois.` }; } // anciens dossiers
+    if (opt === 'bonus') {
+      const b = Math.round((s.perfYear || 0) * 0.05 / 500) * 500;
+      spend(S, 'Primes exceptionnelles (agents)', b); ORG.bookDiv(S, ORG.homeDiv(S, s), 'out', 'Primes exceptionnelles (agents)', b);
+      s.mor = clamp(s.mor + 14, 0, 100); return { msg: `${s.n} reçoit une prime de ${money(b)}.` };
+    }
+    if (opt === 'promo') { s.level = s.level === 'junior' ? 'confirmé' : 'senior'; if (s.role === 'agent') s.share = Math.min(0.6, s.share + 0.02); else s.sal = Math.round(s.sal * 1.08 / 50) * 50; s.mor = clamp(s.mor + 12, 0, 100); return { msg: `${s.n} est promu ${s.level}.` }; }
     s.mor = clamp(s.mor - 22, 0, 100);
     return { msg: `${s.n} est déçu. Son moral baisse.` };
   },
@@ -605,6 +637,17 @@ export function refreshMarket(S, channel = 'free') {
     const q = (channel === 'hunter' ? baseQ + randi(3, 6) : baseQ + randi(-3, 2)) + ORG.candidateBonus(S) - (intern ? 4 : 0);
     const s = genStaff(S, role, q, { sport: pick(S.agency.divisions.concat(S.agency.divisions, [pick(SPORT_IDS)])), intern });
     if (channel === 'hunter') { s.sal = Math.round(s.sal * 1.1 / 50) * 50; }
+    if (role === 'agent' && !intern) {
+      // Agent à la commission : pas de fixe, mais une prime d'arrivée. Certains sont en poste chez un concurrent :
+      // il faut alors payer une indemnité pour les libérer.
+      const sk = staffSkill(s);
+      s.prime = Math.round(clamp((sk - 6) * 1200 * rand(0.8, 1.3), 0, 30000) / 500) * 500;
+      const rivals = Object.values(S.rivals || {}).filter((r) => r.alive);
+      if (rivals.length && chance(channel === 'hunter' ? 0.45 : 0.15)) {
+        s.from = pick(rivals).name;
+        s.buyout = Math.round(sk * 1800 * rand(0.8, 1.4) / 500) * 500;
+      }
+    }
     s.fuzz = channel === 'hunter' ? 1 : 3;
     out.push(s);
   }
@@ -612,6 +655,8 @@ export function refreshMarket(S, channel = 'free') {
   return out;
 }
 
+// Coût d'embauche : prime d'arrivée (+ indemnité au concurrent) pour un agent, un demi-mois de salaire sinon
+export const hireCost = (c) => (c.role === 'agent' && c.ct?.t !== 'stage' ? (c.prime || 0) + (c.buyout || 0) : Math.round(c.sal * 0.5));
 export function hireStaff(S, cid) {
   const c = S.market.find((x) => x.id === cid);
   if (!c) return 'Candidat introuvable.';
@@ -626,8 +671,11 @@ export function hireStaff(S, cid) {
   S.staff[hire.id] = hire;
   S.market = S.market.filter((x) => x.id !== cid);
   ORG.onHire(S, hire);
-  spend(S, 'Recrutement', Math.round(hire.sal * 0.5));
-  ORG.bookDiv(S, ORG.homeDiv(S, hire), 'out', 'Recrutement', Math.round(hire.sal * 0.5));
+  const cost = hireCost(hire);
+  spend(S, 'Recrutement', cost);
+  ORG.bookDiv(S, ORG.homeDiv(S, hire), 'out', 'Recrutement', cost);
+  if (hire.from) addNews(S, `🤝 Vous débauchez ${hire.n} de chez ${hire.from} : indemnité de ${money(hire.buyout)} versée.`, 'info');
+  delete hire.from; delete hire.buyout; delete hire.prime;
   addNews(S, `🆕 ${hire.n} rejoint l'agence comme ${hire.ct?.t === 'stage' ? 'stagiaire ' + ROLES[hire.role].name.toLowerCase() : hire.post ? ORG.postLabel(hire.post).toLowerCase() : ROLES[hire.role].name.toLowerCase()}${hire.ct?.t === 'cdd' ? ` (CDD jusqu'au ${fmtDate(hire.ct.end)})` : hire.ct?.t === 'stage' ? ' (6 mois)' : ' (CDI)'}.`, 'good', null, { msg: true });
   return `${hire.n} est embauché·e.`;
 }
@@ -1310,10 +1358,11 @@ function runOffers(S) {
       });
     } else {
       const sal = Math.round(expectedSalary(p, c.lg) * rand(0.85, 1.1) / 1000) * 1000;
+      const bonus = signingBonus(p, sal);
       addApproval(S, {
         type: 'contract', title: `Proposition de contrat : ${p.n}`, icon: '📄', sub: `${c.name} (${lg.name}) · suite à votre proposition`,
-        body: `${c.name} est intéressé par ${p.n} (libre) et propose ${money(sal)}/an pendant ${years} an(s).`,
-        data: { pid: p.id, club: c.id, sal, years }, exp: S.week + 2,
+        body: `${c.name} est intéressé par ${p.n} (libre) et propose ${money(sal)}/an pendant ${years} an(s), avec une prime de signature de ${money(bonus)} (pas d'indemnité de transfert à payer).`,
+        data: { pid: p.id, club: c.id, sal, years, bonus }, exp: S.week + 2,
         options: [{ k: 'accept', label: 'Accepter', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
         def: 'refuse',
       });
@@ -1380,10 +1429,11 @@ function runMarket(S) {
         if (buyer && agent) {
           const sal = Math.round(expectedSalary(p, buyer.lg) * rand(0.8, 1.1) * (1 + (agent.a.net - 10) / 60) / 1000) * 1000;
           const years = randi(1, 3);
+          const bonus = Math.round(signingBonus(p, sal) * (1 + (agent.a.neg - 10) / 50) / 1000) * 1000;
           addApproval(S, {
             type: 'contract', title: `Proposition de contrat : ${p.n}`, icon: '📄', sub: `${buyer.name} (${leagueById[buyer.lg].name})`,
-            body: `${agent.n} a trouvé un club pour ${p.n}, libre de tout contrat : ${money(sal)}/an pendant ${years} an(s).`,
-            data: { pid: p.id, club: buyer.id, sal, years }, exp: S.week + 2,
+            body: `${agent.n} a trouvé un club pour ${p.n}, libre de tout contrat : ${money(sal)}/an pendant ${years} an(s) et ${money(bonus)} de prime de signature.`,
+            data: { pid: p.id, club: buyer.id, sal, years, bonus }, exp: S.week + 2,
             options: [{ k: 'accept', label: 'Accepter', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
             def: 'accept',
           });
@@ -1673,6 +1723,8 @@ function monthly(S, mk) {
 
   // Moral du staff et demandes d'augmentation
   const load = secretaryLoad(S);
+  const agList = staffList(S, 'agent');
+  const avgPerf = sum(agList, (x) => x.perfYear || 0) / Math.max(1, agList.length);
   for (const s of staffList(S)) {
     let target = 65;
     if (s.role === 'agent') {
@@ -1680,19 +1732,24 @@ function monthly(S, mk) {
       target -= Math.max(0, over) * 6;
       target += Math.min(10, (s.perfYear || 0) / 50000);
       target -= Math.max(0, (s.a.amb - 10) - s.share * 25);
+      // Sans fixe, un agent sans client ne gagne rien : il s'inquiète
+      if (!agentClients(S, s.id).length && S.week - (s.hired || 0) > 12 && s.ct?.t !== 'stage') target -= 8;
     }
     if (load > 1) target -= (load - 1) * 25;
     target += office(S).prestige / 2 + ORG.moraleBonus(S);
     if (s.post) target += 4;
     if (s.ct?.t === 'cdd' && s.ct.end - S.week < 26) target -= 4;
     s.mor = clamp(s.mor + (target - s.mor) * 0.3 + gauss() * 3, 0, 100);
-    if (s.role === 'agent' && s.a.amb >= 12 && (s.perfYear || 0) > 30000 && S.week - s.raiseAsked > 26 && chance(0.18 * ORG.raiseFactor(S)) && !S.approvals.some((a) => a.type === 'raise' && a.data.sid === s.id)) {
+    // Demande de revalorisation : au plus une fois par an, et seulement après une très bonne saison
+    // (nettement au-dessus des autres agents, avec un vrai portefeuille), jamais pour une saison moyenne.
+    const strong = (s.perfYear || 0) >= Math.max(60000, avgPerf * 1.3) && agentClients(S, s.id).length >= 3;
+    if (s.role === 'agent' && s.ct?.t !== 'stage' && s.a.amb >= 11 && strong && S.week - s.raiseAsked >= 52 && S.week - (s.hired || 0) >= 26 && chance(0.15 * ORG.raiseFactor(S)) && !S.approvals.some((a) => a.type === 'raise' && a.data.sid === s.id)) {
       s.raiseAsked = S.week;
       addApproval(S, {
         type: 'raise', title: `${s.n} réclame plus`, icon: '💰', sub: `${ROLES[s.role].name} ${s.level}`,
-        body: `${s.n} a rapporté ${money(s.perfYear)} cette saison et estime mériter mieux que ${pct(s.share)} des commissions et ${money(s.sal)}/mois.`,
+        body: `${s.n} a généré ${money(s.perfYear)} de commissions cette saison (moyenne des agents : ${money(avgPerf)}) avec ${agentClients(S, s.id).length} clients. Payé uniquement à la commission, il estime mériter plus que ${pct(s.share)}.`,
         data: { sid: s.id }, exp: S.week + 3,
-        options: [{ k: 'share', label: 'Part +5 pts', style: 'primary' }, { k: 'salary', label: 'Salaire +15 %', style: '' }, ...(s.level !== 'senior' ? [{ k: 'promo', label: 'Promotion', style: '' }] : []), { k: 'refuse', label: 'Refuser', style: 'ghost' }],
+        options: [{ k: 'share', label: 'Part +5 pts', style: 'primary' }, { k: 'bonus', label: `Prime exceptionnelle ${money(Math.round(s.perfYear * 0.05 / 500) * 500)}`, style: '' }, ...(s.level !== 'senior' ? [{ k: 'promo', label: 'Promotion', style: '' }] : []), { k: 'refuse', label: 'Refuser', style: 'ghost' }],
         def: 'refuse',
       });
     }
