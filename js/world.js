@@ -338,9 +338,9 @@ export function genStaff(S, role, quality = 9, opts = {}) {
   return s;
 }
 
-// Part des commissions d'un agent : 35 à 50 % pour la plupart, 55 à 60 % pour les tout meilleurs
+// Part des commissions d'un agent : 35 à 50 % pour la plupart, 51 à 60 % pour les tout meilleurs
 export const isTopAgent = (s) => s.level === 'senior' && staffSkill(s) >= 14;
-export const agentShareRange = (s) => (isTopAgent(s) ? [0.55, 0.6] : [0.35, 0.5]);
+export const agentShareRange = (s) => (isTopAgent(s) ? [0.51, 0.6] : [0.35, 0.5]);
 export const clampShare = (s, v) => { const [lo, hi] = agentShareRange(s); return Math.round(clamp(v, lo, hi) * 100) / 100; };
 function agentShareFor(s) {
   const [lo, hi] = agentShareRange(s);

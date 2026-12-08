@@ -823,7 +823,7 @@ export function migrate(S) {
     }
   }
   // Nouveaux barèmes : foot 8 % (3-5 % au-delà de 200 k€/an) et 10 % sur les transferts, basket et NFL 5 %.
-  // Parts des agents : 35-50 %, 55-60 % pour les meilleurs.
+  // Parts des agents : 35-50 %, 51-60 % pour les meilleurs.
   if (!S.org.rates2) {
     S.org.rates2 = true;
     const up = { foot: [0.05, 0.08], bask: [0.04, 0.05], nfl: [0.03, 0.05] };
