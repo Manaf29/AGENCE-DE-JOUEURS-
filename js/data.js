@@ -198,14 +198,14 @@ export const TEAM_SPORTS = SPORT_IDS.filter((k) => SPORTS[k].team);
 
 // Règles de commission inspirées des règlements réels (FIFA FFAR 2023, NBPA, usages du sponsoring).
 export const COMMISSION_RULES = {
-  foot: { salaryDefault: 0.05, salaryCap: 0.05, salaryCapRich: 0.03, richThreshold: 200000, transferDefault: 0.05, transferCap: 0.10,
-    note: 'Inspiré du règlement FIFA des agents (2023) : 3 % de la rémunération du joueur (5 % s\'il gagne moins de 200 000 $/an), jusqu\'à 10 % de l\'indemnité quand l\'agence représente aussi le club vendeur. Mandat de 2 ans maximum.' ,
+  foot: { salaryDefault: 0.08, salaryCap: 0.08, salaryCapRich: 0.05, richThreshold: 200000, transferDefault: 0.10, transferBase: 0.10, transferCap: 0.15,
+    note: 'Salaire : 8 % pour un joueur qui gagne moins de 200 000 €/an, 3 à 5 % au-dessus. Indemnité de transfert : 10 %, jusqu\'à 15 % pour un transfert négocié, si l\'agence est réputée et le joueur satisfait. Mandat de 2 ans maximum.' ,
     mandateMaxYears: 2 },
-  bask: { salaryDefault: 0.04, salaryCap: 0.04, transferDefault: 0, transferCap: 0,
-    note: 'Inspiré du règlement du syndicat des joueurs NBA : commission plafonnée à 4 % du contrat de jeu. Pas d\'indemnités de transfert en NBA.',
+  bask: { salaryDefault: 0.05, salaryCap: 0.05, transferDefault: 0, transferCap: 0,
+    note: 'Basket : 5 % du contrat de jeu. Pas d\'indemnités de transfert en NBA.',
     mandateMaxYears: 3 },
-  nfl: { salaryDefault: 0.03, salaryCap: 0.03, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'le contrat',
-    note: 'Règle du syndicat des joueurs NFL (NFLPA) : 3 % maximum du contrat du joueur. Pas d\'indemnités de transfert : les joueurs changent d\'équipe en fin de contrat (agence libre) ou par échange.' },
+  nfl: { salaryDefault: 0.05, salaryCap: 0.05, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'le contrat',
+    note: 'NFL : 5 % du contrat du joueur. Pas d\'indemnités de transfert : les joueurs changent d\'équipe en fin de contrat (agence libre) ou par échange.' },
   mlb: { salaryDefault: 0.05, salaryCap: 0.05, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'le contrat',
     note: 'Baseball (MLBPA) : pas de plafond officiel, l\'usage est de 4 à 5 % du contrat. Agence libre l\'hiver, après les World Series.' },
   auto: { salaryDefault: 0.10, salaryCap: 0.20, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'le salaire',

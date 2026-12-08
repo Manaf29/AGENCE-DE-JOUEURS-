@@ -1,7 +1,7 @@
 // Moteur de simulation hebdomadaire : matchs, détection, démarchage, marché, finances, événements.
 import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS, NAT_LABEL, INVESTMENTS, SPORT_IDS, TEAM_SPORTS, LEAGUES, POS_LABEL } from './data.js';
 import { rand, randi, pick, chance, clamp, gauss, weightedPick, shuffle, sum, weekOfYear, seasonOf, monthKey, money, pct, fmtMonthKey, fmtDate } from './util.js';
-import { leagueById, marketValue, expectedSalary, expectedEarnings, genStaff, staffSkill, staffSalary, nextId, genYouth, genCollegeProspect, seasonEndWeek, buildLeagues, genFreePool, addMissingRivals, assignRivalAgents, DEFAULT_LG } from './world.js';
+import { clampShare, agentShareRange, leagueById, marketValue, expectedSalary, expectedEarnings, genStaff, staffSkill, staffSalary, nextId, genYouth, genCollegeProspect, seasonEndWeek, buildLeagues, genFreePool, addMissingRivals, assignRivalAgents, DEFAULT_LG } from './world.js';
 import * as SE from './season.js';
 import * as IND from './individual.js';
 import * as BZ from './business.js';
@@ -35,6 +35,16 @@ export function salaryCommissionRate(S, p, sal = p.sal) {
   return Math.min(pctSet, COMMISSION_RULES[p.sp].salaryCap);
 }
 
+// Commission sur l'indemnité de transfert (football) : 10 %. Le taux réglé au-delà (jusqu'à 15 %) ne s'applique
+// que si le transfert a été négocié, que l'agence est réputée en football et que le joueur est satisfait.
+let dealNegotiated = false;
+export const premiumOK = (S, p, negotiated) => negotiated && (S.agency.rep.foot || 0) >= 45 && p.sat >= 65;
+export function transferRate(S, p, negotiated = false) {
+  const set = S.agency.comm.footTransfer ?? COMMISSION_RULES.foot.transferDefault;
+  const base = COMMISSION_RULES.foot.transferBase;
+  return set <= base || premiumOK(S, p, negotiated) ? set : base;
+}
+
 // ---------- Répartition des commissions (agence / agent) ----------
 export function agentOf(S, p) { return p?.mand?.agent ? S.staff[p.mand.agent] || null : null; }
 // Une ligne : montant total, part de l'agence, part de l'agent référent
@@ -48,7 +58,12 @@ export function split(S, p, amt, label, per = '') {
 export function commPreview(S, type, p, d = {}) {
   if (!p) return [];
   const lines = [];
-  if (type === 'transfer' && p.sp === 'foot' && d.fee) lines.push(split(S, p, d.fee * S.agency.comm.footTransfer, `Commission sur l'indemnité (${pct(S.agency.comm.footTransfer, 1)}), versée une fois`));
+  if (type === 'transfer' && p.sp === 'foot' && d.fee) {
+    const r = transferRate(S, p);
+    lines.push(split(S, p, d.fee * r, `Commission sur l'indemnité (${pct(r, 1)}), versée une fois`));
+    const set = S.agency.comm.footTransfer;
+    if (set > r) lines.push(split(S, p, d.fee * set, `Si le transfert est négocié : ${pct(set, 1)}${premiumOK(S, p, true) ? '' : ` (conditions non réunies : ${(S.agency.rep.foot || 0) < 45 ? 'réputation foot 45 minimum' : 'joueur pas assez satisfait'})`}`));
+  }
   if (['transfer', 'contract', 'renewal', 'mandate'].includes(type)) {
     const sal = d.sal ?? p.sal;
     if (sal) {
@@ -214,7 +229,9 @@ export function pitchChance(S, x) {
   c += (rep + 25 - p.ab * 0.75) / 80;
   c += (agent.a.neg + agent.a.rel - 20) / 55;
   c += x.boss ? 0.15 : 0;
-  c -= (S.agency.comm[p.sp] - rule.salaryDefault * 0.6) * 5;
+  // Taux au-dessus du barème : plus dur à convaincre (pénalité de base inchangée avec les nouveaux barèmes)
+  c -= (S.agency.comm[p.sp] - rule.salaryDefault) * 5 + ({ foot: 0.1, bask: 0.08, nfl: 0.06 }[p.sp] ?? rule.salaryDefault * 2);
+  if (p.sp === 'foot') c -= Math.max(0, (S.agency.comm.footTransfer ?? 0.1) - 0.1) * 2;
   if (p.ag && S.rivals[p.ag]) c -= 0.12 + S.rivals[p.ag].rep[p.sp] / 380;
   else if (p.ab > 62) c -= 0.08; // concurrence d'autres agences
   if (p.age <= 20) c += 0.05;
@@ -259,7 +276,7 @@ export function signingBonus(p, sal) {
   return Math.round(Math.max(sal * rand(0.35, 0.8), byVal * rand(0.7, 1.3)) / 1000) * 1000;
 }
 // Taux de commission de l'agence sur une prime de signature
-export const bonusRate = (S, p) => (p.sp === 'foot' ? S.agency.comm.footTransfer : salaryCommissionRate(S, p, p.sal || 0) || COMMISSION_RULES[p.sp].salaryDefault);
+export const bonusRate = (S, p) => (p.sp === 'foot' ? transferRate(S, p) : salaryCommissionRate(S, p, p.sal || 0) || COMMISSION_RULES[p.sp].salaryDefault);
 const negoRound = (k, v) => (k === 'fee' ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
 export const negoParty = (S, a) => (a.type === 'sponsor' ? a.data.brand : a.type === 'fight' ? a.data.promoter : S.clubs[a.data.buyer || a.data.club || S.players[a.data.pid]?.club]?.name || 'Le club');
 export function negoText(a, o) {
@@ -301,7 +318,9 @@ export function preNego(S, a, skill) {
 }
 function negoClose(S, a, vals, msg) {
   Object.assign(a.data, vals);
-  const r = HANDLERS[a.type](S, a, 'accept') || {};
+  dealNegotiated = true;
+  let r;
+  try { r = HANDLERS[a.type](S, a, 'accept') || {}; } finally { dealNegotiated = false; }
   ORG.onResolved(S, a, 'accept');
   S.approvals = S.approvals.filter((x) => x !== a);
   return { done: true, msg: `${msg} ${r.msg || ''}`.trim() };
@@ -403,8 +422,10 @@ function doTransfer(S, p, buyerId, fee, sal, years) {
   p.val = marketValue(p, S);
   if (p.ag === 'P') {
     const det = commPreview(S, fee ? 'transfer' : 'contract', p, { fee, sal: p.sal, years }).map(commText);
-    const tc = p.sp === 'foot' ? Math.round(fee * S.agency.comm.footTransfer) : 0;
+    const tr = transferRate(S, p, dealNegotiated);
+    const tc = p.sp === 'foot' ? Math.round(fee * tr) : 0;
     if (tc) collectCommission(S, 'Commissions transferts', tc, p);
+    if (tc && tr > COMMISSION_RULES.foot.transferBase) p.sat = clamp(p.sat - 3, 0, 100);
     S.stats.transfers++;
     to.rel = clamp((to.rel || 0) + 4, -50, 100);
     if (from) from.rel = clamp((from.rel || 0) - 2, -50, 100);
@@ -431,7 +452,9 @@ const HANDLERS = {
     const wants = playerWantsMove(S, p, S.clubs[buyer], sal);
     if (opt === 'accept') {
       if (wants < -0.6) p.sat = clamp(p.sat - 12, 0, 100); else if (wants > 0.5) p.sat = clamp(p.sat + 10, 0, 100);
+      const prev = dealNegotiated; if (a.orig) dealNegotiated = true; // pré-négocié par un directeur
       doTransfer(S, p, buyer, fee, sal, years);
+      dealNegotiated = prev;
       return { msg: `Transfert validé. ${p.n} rejoint ${S.clubs[buyer].name}.` };
     }
     if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
@@ -509,14 +532,14 @@ const HANDLERS = {
     const s = S.staff[a.data.sid];
     if (!s) return {};
     s.raiseAsked = S.week;
-    if (opt === 'share') { s.share = Math.min(0.6, s.share + 0.05); s.mor = clamp(s.mor + 20, 0, 100); return { msg: `${s.n} garde désormais ${pct(s.share)} des commissions.` }; }
+    if (opt === 'share') { s.share = clampShare(s, s.share + 0.05); s.mor = clamp(s.mor + 20, 0, 100); return { msg: `${s.n} garde désormais ${pct(s.share)} des commissions.` }; }
     if (opt === 'salary') { s.sal = Math.round(s.sal * 1.15 / 50) * 50; s.mor = clamp(s.mor + 15, 0, 100); return { msg: `Salaire porté à ${money(s.sal)}/mois.` }; } // anciens dossiers
     if (opt === 'bonus') {
       const b = Math.round((s.perfYear || 0) * 0.05 / 500) * 500;
       spend(S, 'Primes exceptionnelles (agents)', b); ORG.bookDiv(S, ORG.homeDiv(S, s), 'out', 'Primes exceptionnelles (agents)', b);
       s.mor = clamp(s.mor + 14, 0, 100); return { msg: `${s.n} reçoit une prime de ${money(b)}.` };
     }
-    if (opt === 'promo') { s.level = s.level === 'junior' ? 'confirmé' : 'senior'; if (s.role === 'agent') s.share = Math.min(0.6, s.share + 0.02); else s.sal = Math.round(s.sal * 1.08 / 50) * 50; s.mor = clamp(s.mor + 12, 0, 100); return { msg: `${s.n} est promu ${s.level}.` }; }
+    if (opt === 'promo') { s.level = s.level === 'junior' ? 'confirmé' : 'senior'; if (s.role === 'agent') s.share = clampShare(s, s.share + 0.02); else s.sal = Math.round(s.sal * 1.08 / 50) * 50; s.mor = clamp(s.mor + 12, 0, 100); return { msg: `${s.n} est promu ${s.level}.` }; }
     s.mor = clamp(s.mor - 22, 0, 100);
     return { msg: `${s.n} est déçu. Son moral baisse.` };
   },
@@ -1406,7 +1429,7 @@ function runMarket(S) {
             const fee = Math.round(p.val * rand(0.8, 1.35) * (0.6 + lg.wealth * 0.3) * relF / 10000) * 10000;
             const sal = Math.round(Math.max(p.sal * 1.05, expectedSalary(p, buyer.lg) * rand(0.95, 1.3)) / 1000) * 1000;
             const years = randi(2, 5);
-            const transferCom = Math.round(fee * S.agency.comm.footTransfer);
+            const transferCom = Math.round(fee * transferRate(S, p));
             const auto = S.agency.thresholds.transferAuto > 0 && fee <= S.agency.thresholds.transferAuto && fee < 1e6;
             const wants = playerWantsMove(S, p, buyer, sal);
             if (auto && wants > 0) { doTransfer(S, p, buyer.id, fee, sal, years); p.lastMove = w; continue; }
@@ -1749,7 +1772,7 @@ function monthly(S, mk) {
         type: 'raise', title: `${s.n} réclame plus`, icon: '💰', sub: `${ROLES[s.role].name} ${s.level}`,
         body: `${s.n} a généré ${money(s.perfYear)} de commissions cette saison (moyenne des agents : ${money(avgPerf)}) avec ${agentClients(S, s.id).length} clients. Payé uniquement à la commission, il estime mériter plus que ${pct(s.share)}.`,
         data: { sid: s.id }, exp: S.week + 3,
-        options: [{ k: 'share', label: 'Part +5 pts', style: 'primary' }, { k: 'bonus', label: `Prime exceptionnelle ${money(Math.round(s.perfYear * 0.05 / 500) * 500)}`, style: '' }, ...(s.level !== 'senior' ? [{ k: 'promo', label: 'Promotion', style: '' }] : []), { k: 'refuse', label: 'Refuser', style: 'ghost' }],
+        options: [...(s.share < agentShareRange(s)[1] ? [{ k: 'share', label: `Part ${pct(clampShare(s, s.share + 0.05))}`, style: 'primary' }] : []), { k: 'bonus', label: `Prime exceptionnelle ${money(Math.round(s.perfYear * 0.05 / 500) * 500)}`, style: '' }, ...(s.level !== 'senior' ? [{ k: 'promo', label: 'Promotion', style: '' }] : []), { k: 'refuse', label: 'Refuser', style: 'ghost' }],
         def: 'refuse',
       });
     }

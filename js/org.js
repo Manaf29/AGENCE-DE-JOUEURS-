@@ -4,7 +4,7 @@
 // réunion annuelle au siège, comptabilité par division (holding + divisions).
 import { SPORTS, SPORT_IDS, ROLES, CITIES, POSTS, DECISIONS, DIV_GOALS, VISIONS, MKT_FOCUS, COURSES, COMMISSION_RULES } from './data.js';
 import { money, pct, clamp, chance, rand, randi, gauss, sum, monthKey, fmtDate, seasonOf, fmtMonthKey } from './util.js';
-import { staffSkill, staffSalary, expectedSalary, expectedEarnings, fightPurse, marketValue, leagueById, DEFAULT_LG } from './world.js';
+import { staffSkill, staffSalary, clampShare, agentShareRange, expectedSalary, expectedEarnings, fightPurse, marketValue, leagueById, DEFAULT_LG } from './world.js';
 import * as E from './engine.js';
 
 const ensure = (S) => {
@@ -116,7 +116,7 @@ export function promoteLevel(S, sid) {
   const need = next === 'confirmé' ? 8 : 12;
   if (staffSkill(s) < need) return `Compétence ${staffSkill(s).toFixed(1)}/20 : il faut au moins ${need} pour passer ${next}. Une formation peut aider.`;
   s.level = next;
-  if (s.role === 'agent') s.share = clamp(Math.round((s.share + 0.03) * 100) / 100, 0.1, 0.6);
+  if (s.role === 'agent') s.share = clampShare(s, s.share + 0.03);
   else s.sal = Math.max(Math.round(s.sal * 1.1 / 50) * 50, staffSalary(s, E.city(S)));
   s.mor = clamp(s.mor + 12, 0, 100);
   s.promoted = S.week;
@@ -166,7 +166,7 @@ export function staffDemand(S, s, type) {
   if (s.role === 'agent') {
     // Agent : uniquement à la commission. Il négocie sa part et une prime de signature unique.
     const intern = s.ct?.t === 'stage';
-    const share = clamp(Math.round((Math.max(s.share, intern ? 0.25 : 0) + (perf > 60000 && s.a.amb > 11 ? 0.03 : 0) + (type === 'cdi' ? -0.02 : 0)) * 100) / 100, 0.15, 0.6);
+    const share = clampShare(s, s.share + (perf > 60000 && s.a.amb > 11 ? 0.03 : 0) + (type === 'cdi' ? -0.02 : 0));
     const bonus = intern ? 0 : Math.round(clamp(perf * 0.04 + (staffSkill(s) - 9) * 500 + (s.a.amb - 10) * 300, 0, 30000) / 500) * 500;
     return { sal: 0, share, bonus };
   }
@@ -385,7 +385,7 @@ const leagueOfP = (S, p) => (p.club ? S.clubs[p.club]?.lg : p.lg || DEFAULT_LG[p
 function resaleOf(S, p, mid) {
   if (p.sp !== 'foot' || p.age > 25) return 0;
   const peak = marketValue({ ...p, ab: Math.round(Math.max(p.ab, mid)), age: Math.min(27, p.age + 4) }, S);
-  return Math.max(0, peak) * S.agency.comm.footTransfer;
+  return Math.max(0, peak) * E.transferRate(S, p);
 }
 // Gain de l'agence entre deux versions d'un dossier (pour mesurer ce que rapporte une négociation)
 function agencyValue(S, a, d) {
@@ -393,7 +393,7 @@ function agencyValue(S, a, d) {
   const c = cut(S, p);
   const years = d.years || a.data.years || 1;
   switch (a.type) {
-    case 'transfer': return ((p.sp === 'foot' ? (d.fee || 0) * S.agency.comm.footTransfer : 0) + (d.sal || 0) * rate(S, p, d.sal) * years) * c;
+    case 'transfer': return ((p.sp === 'foot' ? (d.fee || 0) * E.transferRate(S, p) : 0) + (d.sal || 0) * rate(S, p, d.sal) * years) * c;
     case 'contract': case 'renewal': return ((d.sal || 0) * rate(S, p, d.sal) * years + (d.bonus ? d.bonus * E.bonusRate(S, p) : 0)) * c;
     case 'sponsor': return (d.amt || 0) * S.agency.comm.sponsor * years * c;
     case 'fight': return (d.purse || 0) * rate(S, p, 0) * c;
@@ -508,7 +508,7 @@ function analyze(S, a, s) {
       const avg = E.staffList(S, 'agent').reduce((t, x) => t + (x.perfYear || 0), 0) / Math.max(1, E.staffList(S, 'agent').length);
       L.push(`${st?.n} a rapporté ${money(kept)} à l'agence cette saison (moyenne des agents : ${money(avg * (1 - (st?.share || 0)))}). Il est payé uniquement à la commission (${pct(st?.share || 0)}).`);
       const worth = kept > 60000 && (st?.perfYear || 0) > avg * 1.2;
-      k = worth ? (st.share < 0.55 ? 'share' : 'bonus') : 'refuse'; verdict = worth ? 'il le mérite' : 'pas justifié';
+      k = worth ? (a.options.some((o) => o.k === 'share') ? 'share' : 'bonus') : 'refuse'; verdict = worth ? 'il le mérite' : 'pas justifié';
       break;
     }
     case 'staffct': {
@@ -819,8 +819,18 @@ export function migrate(S) {
     S.org.agentComm = true;
     for (const s of [...Object.values(S.staff), ...(S.market || [])]) {
       if (s.role !== 'agent' || s.ct?.t === 'stage') continue;
-      s.sal = 0; s.share = clamp(Math.round((s.share + 0.05) * 100) / 100, 0.15, 0.6);
+      s.sal = 0; s.share = clampShare(s, s.share + 0.05);
     }
+  }
+  // Nouveaux barèmes : foot 8 % (3-5 % au-delà de 200 k€/an) et 10 % sur les transferts, basket et NFL 5 %.
+  // Parts des agents : 35-50 %, 55-60 % pour les meilleurs.
+  if (!S.org.rates2) {
+    S.org.rates2 = true;
+    const up = { foot: [0.05, 0.08], bask: [0.04, 0.05], nfl: [0.03, 0.05] };
+    for (const [sp, [o, n]] of Object.entries(up)) if (S.agency.comm[sp] == null || S.agency.comm[sp] <= o) S.agency.comm[sp] = n;
+    if ((S.agency.comm.footTransfer ?? 0) < 0.1) S.agency.comm.footTransfer = 0.1;
+    for (const p of Object.values(S.players)) if (p.ag === 'P' && p.mand && up[p.sp] && p.mand.pct <= up[p.sp][0]) p.mand.pct = up[p.sp][1];
+    for (const s of [...Object.values(S.staff), ...(S.market || [])]) if (s.role === 'agent' && s.ct?.t !== 'stage') s.share = clampShare(s, s.share);
   }
   for (const s of S.market || []) { if (s.a.lead == null) s.a.lead = clamp(Math.round(staffSkill(s) - 2), 1, 20); s.ct = s.ct || (s.role === 'agent' ? { t: 'cdd', len: 104 } : { t: 'cdi' }); }
   // Anciens directeurs de division sans poste : on les affecte

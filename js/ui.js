@@ -1,7 +1,7 @@
 // Interface mobile : rendu des écrans, navigation par onglets, actions.
 import { POSTS, DECISIONS, DIV_GOALS, VISIONS, MKT_FOCUS, COURSES, CITIES, SPORTS, DIFFICULTIES, OFFICES, ROLES, ATTRS, POS_LABEL, NAT_FLAG, NAT_LABEL, GOALS, PERSONALITIES, COMMISSION_RULES, PURCHASES, VACATIONS, CURRENCIES, LEAGUES, INVESTMENTS, SPORT_IDS, INVESTOR_TYPES, DIVIDEND_TAX } from './data.js';
 import { money, pct, esc, fmtDate, seasonLabel, weekOfYear, monthKey, fmtMonthShort, fmtMonthKey, sum, clamp, setCurrency } from './util.js';
-import { newGame, leagueById, staffSkill, expectedSalary, expectedEarnings, fightPurse } from './world.js';
+import { newGame, leagueById, staffSkill, expectedSalary, expectedEarnings, fightPurse, agentShareRange, isTopAgent } from './world.js';
 import * as B from './business.js';
 import * as IND from './individual.js';
 import * as E from './engine.js';
@@ -887,7 +887,7 @@ const VIEWS = {
       <label class="f">Sponsors signés automatiquement si notre commission est inférieure à…</label>
       ${sel('sponsorAuto', [[0, 'Jamais'], [10000, '10 k€/an'], [50000, '50 k€/an'], [250000, '250 k€/an']])}
     </div>` + sec('Taux de commission par défaut') + `<div class="card">
-      ${divs.map((sp) => rateRow(`${SPORTS[sp].icon} ${SPORTS[sp].name} · ${COMMISSION_RULES[sp].base || 'salaire'}`, sp, cm[sp], 0.01, COMMISSION_RULES[sp].salaryCap, COMMISSION_RULES[sp].note) + (sp === 'foot' ? rateRow('Football · indemnité de transfert', 'footTransfer', cm.footTransfer, 0, 0.10, '') : '')).join('')}
+      ${divs.map((sp) => rateRow(`${SPORTS[sp].icon} ${SPORTS[sp].name} · ${COMMISSION_RULES[sp].base || 'salaire'}`, sp, cm[sp], 0.01, COMMISSION_RULES[sp].salaryCap, COMMISSION_RULES[sp].note) + (sp === 'foot' ? rateRow('Football · indemnité de transfert', 'footTransfer', cm.footTransfer, 0.10, 0.15, 'Toujours 10 %. Au-delà (jusqu\'à 15 %), le taux ne s\'applique qu\'aux transferts négociés, quand l\'agence a au moins 45 de réputation en football et que le joueur est satisfait (65/100). Un taux plus haut rend les joueurs un peu plus difficiles à convaincre.') : '')).join('')}
       ${rateRow('Sponsoring (tous sports)', 'sponsor', cm.sponsor, 0.10, 0.20, COMMISSION_RULES.sponsor.note)}
       <div class="small muted" style="margin-top:8px">Un taux élevé rapporte plus mais rend le démarchage plus difficile. Il s'applique aux nouveaux mandats. Les taux des divisions fermées apparaîtront à leur ouverture.</div></div>`;
   },
@@ -902,12 +902,12 @@ const VIEWS = {
         • Les <b>vacances</b> (onglet Perso) font remonter l'énergie, mais pendant ce temps vous n'avez aucun PA.<br>
         • Plus de PA ? Embauchez et déléguez (Agence › Délégation) : vos agents, eux, travaillent sans PA.`) +
       q('💶 Les commissions', `Chaque commission est partagée entre l'<b>agence</b> et l'<b>agent référent</b> du sportif, selon la part prévue dans le contrat de l'agent. Le détail s'affiche dans chaque dossier avant que vous décidiez.<br><br>
-        • <b>Sports d'équipe</b> (football, basket, NFL, MLB, sport auto) : un pourcentage du salaire, versé chaque mois (football 3-5 %, basket 4 %, NFL 3 %, MLB 5 %, pilotes 10-20 %). En football s'ajoute une commission sur l'indemnité de transfert.<br>
+        • <b>Sports d'équipe</b> (football, basket, NFL, MLB, sport auto) : un pourcentage du salaire, versé chaque mois (football 8 % sous 200 000 €/an de salaire, 3 à 5 % au-dessus ; basket 5 % ; NFL 5 % ; MLB 5 % ; pilotes 10-20 %). En football s'ajoute <b>10 % de l'indemnité de transfert</b>, jusqu'à 15 % pour un transfert négocié si l'agence est réputée (45 en football) et le joueur satisfait.<br>
         • <b>Tennis</b> : un pourcentage des gains de chaque tournoi, encaissé à la fin du tournoi.<br>
         • <b>Boxe et MMA</b> : un pourcentage de la bourse (et de la prime de victoire), encaissé le soir du combat.<br>
         • <b>Sponsoring</b> (tous sports) : 10 à 20 % du contrat, chaque mois.<br>
         • <b>Primes de signature</b> : un joueur libre ne coûte pas d'indemnité de transfert au club, qui lui verse donc une prime de signature, souvent élevée (selon sa valeur et son salaire). L'agence touche sa commission dessus le jour de la signature, et elle se négocie comme le salaire.<br><br>
-        Les <b>agents n'ont pas de salaire fixe</b> : ils vivent uniquement de leur part des commissions. Pour en recruter un, on paie une prime d'arrivée, plus une indemnité au concurrent si on le débauche. Ils demandent une revalorisation au plus une fois par an, et seulement après une très bonne saison.`) +
+        Les <b>agents n'ont pas de salaire fixe</b> : ils vivent uniquement de leur part des commissions, entre 35 et 50 % ; seuls les meilleurs (seniors très compétents) obtiennent 55 à 60 %. Pour en recruter un, on paie une prime d'arrivée, plus une indemnité au concurrent si on le débauche. Ils demandent une revalorisation au plus une fois par an, et seulement après une très bonne saison.`) +
       q('🏟️ Les sports', `• <b>Football</b> : mercatos d'été et d'hiver, transferts avec indemnités, sélections nationales.<br>
         • <b>Basket, NFL, MLB</b> : pas d'indemnités ; les joueurs changent d'équipe en fin de contrat (agence libre). Les jeunes arrivent par la <b>draft</b> (NBA fin juin, NFL fin avril, MLB mi-juillet) : signez des universitaires avant !<br>
         • <b>Sport auto</b> : 22 baquets en F1, 22 en F2, deux par écurie. Les contrats se terminent après le dernier Grand Prix.<br>
@@ -1409,7 +1409,7 @@ const A = {
       ${ag ? `<div class="negk"><span>Prime de signature</span><b id="ct-bonus">${money(ctUI.bonus)}</b></div>
       <input type="range" min="0" max="${Math.max(5000, Math.round(d.bonus * 1.6 / 500) * 500)}" step="500" value="${ctUI.bonus}" data-in="ctBonus">` : `<div class="negk"><span>Salaire proposé</span><b id="ct-sal">${money(ctUI.sal)}/mois</b></div>
       <input type="range" min="${Math.round(d.sal * 0.7 / 50) * 50}" max="${Math.round(d.sal * 1.3 / 50) * 50}" step="50" value="${ctUI.sal}" data-in="ctSal">`}
-      ${s.role === 'agent' ? `<div class="negk"><span>Part des commissions</span><b id="ct-share">${pct(ctUI.share)}</b></div><input type="range" min="10" max="60" step="1" value="${Math.round(ctUI.share * 100)}" data-in="ctShare">` : ''}
+      ${s.role === 'agent' ? `<div class="negk"><span>Part des commissions</span><b id="ct-share">${pct(ctUI.share)}</b></div><input type="range" min="${Math.round(agentShareRange(s)[0] * 100)}" max="${Math.round(agentShareRange(s)[1] * 100)}" step="1" value="${Math.round(ctUI.share * 100)}" data-in="ctShare"><div class="small muted">Fourchette : ${pct(agentShareRange(s)[0])} à ${pct(agentShareRange(s)[1])}${isTopAgent(s) ? ' (agent de tout premier plan)' : ' (55-60 % réservés aux meilleurs agents)'}.</div>` : ''}
       <div class="small" id="ct-ch">Chance qu'il accepte : <b>${ch} %</b></div>
       <div class="btns">${btn('Proposer', 'doCt', sid, 'primary')}${btn('Annuler', 'closeSheet', '', 'ghost')}</div>`);
   },

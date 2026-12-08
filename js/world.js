@@ -330,7 +330,7 @@ export function genStaff(S, role, quality = 9, opts = {}) {
   if (role === 'agent' && q >= 12 && chance(0.25)) s.lic = [...new Set([s.lic[0], pick(SPORT_IDS)])];
   const skill = (s.a.neg + s.a.net + s.a.det + s.a.rig + s.a.rel) / 5;
   s.sal = staffSalary(s, city); // salaire mensuel fixe (0 pour les agents : commission uniquement)
-  s.share = role === 'agent' ? clamp(Math.round((0.27 + skill / 60 + (s.a.amb - 10) / 100) * 100) / 100, 0.2, 0.55) : 0;
+  s.share = role === 'agent' ? agentShareFor(s) : 0;
   s.sport = s.lic[0] || null;
   // Contrat : CDD de 2 à 4 ans pour les agents, CDI pour les autres, stage de 6 mois pour les stagiaires
   if (opts.intern) { s.sal = Math.round(rand(700, 1100) / 50) * 50; s.share = role === 'agent' ? 0.1 : 0; s.ct = { t: 'stage', len: 26 }; }
@@ -338,6 +338,15 @@ export function genStaff(S, role, quality = 9, opts = {}) {
   return s;
 }
 
+// Part des commissions d'un agent : 35 à 50 % pour la plupart, 55 à 60 % pour les tout meilleurs
+export const isTopAgent = (s) => s.level === 'senior' && staffSkill(s) >= 14;
+export const agentShareRange = (s) => (isTopAgent(s) ? [0.55, 0.6] : [0.35, 0.5]);
+export const clampShare = (s, v) => { const [lo, hi] = agentShareRange(s); return Math.round(clamp(v, lo, hi) * 100) / 100; };
+function agentShareFor(s) {
+  const [lo, hi] = agentShareRange(s);
+  const t = isTopAgent(s) ? (staffSkill(s) - 14) / 4 + (s.a.amb - 10) / 40 : (staffSkill(s) - 5) / 9 + (s.a.amb - 10) / 30;
+  return clampShare(s, lo + (hi - lo) * clamp(t + gauss() * 0.1, 0, 1));
+}
 // Salaire fixe mensuel selon le rôle, le niveau (junior / confirmé / senior) et la compétence.
 // Les agents n'ont pas de fixe (barème gardé pour référence) : ils vivent de leur part des commissions. Le coût de la vie de la ville joue un peu, sans descendre sous le plancher.
 const SAL_RANGE = {
