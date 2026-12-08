@@ -4,7 +4,7 @@
 
 Jeu mobile de gestion d'agence sportive multisport, en simulation texte, en français.
 Construit à partir du cahier des charges v1.0 (Manaf IGAMA, décembre 2026).
-Ce dépôt contient la **phase 1 (socle)** de la feuille de route.
+Ce dépôt contient **le jeu complet** : les huit sports et toutes les fonctions d'entreprise du cahier des charges.
 
 ## Jouer
 
@@ -20,7 +20,7 @@ Sur mobile, ouvrir l'adresse du jeu puis « Ajouter à l'écran d'accueil » (Sa
 Pour l'héberger gratuitement : GitHub › Settings › Pages › Deploy from a branch, ou Railway (le dépôt est un site statique : `index.html` à la racine).
 Les parties sont sauvegardées automatiquement dans le navigateur (3 emplacements, export/import JSON).
 
-## Ce que contient la phase 1
+## Contenu du jeu
 
 | Domaine | Contenu |
 |---|---|
@@ -41,6 +41,9 @@ Les parties sont sauvegardées automatiquement dans le navigateur (3 emplacement
 | Vie perso | Salaire de PDG, patrimoine séparé, placements (livret, obligations, actions, tech, immobilier locatif, crypto, start-up), achats revendables au prix du marché (cote mensuelle, 5 % de frais), vacances (énergie), points d'action hebdomadaires |
 | Messagerie | Onglet Messages : « À décider » (dossiers) et « Messagerie » (signatures, transferts, missions des agents, convocations…), chaque message ouvre la fiche du joueur ; détail des commissions agence / agent dans chaque dossier et message |
 | Aide | Agence › Aide : points d'action, commissions, messagerie, mises à jour à venir |
+| Sports | Football, basket, **NFL** (32 franchises, AFC/NFC, Super Bowl, draft fin avril), **MLB** (30 équipes, AL/NL, World Series, draft en juillet), **sport auto** (F1 et F2 : 24 Grands Prix, deux baquets par écurie, championnats pilotes et constructeurs), **tennis** (circuits ATP et WTA, Grands Chelems, Masters 1000, 500, 250, Finales, classement sur 52 semaines), **boxe** (9 catégories, ceintures WBC/WBA/IBF/WBO, promoteurs) et **MMA** (8 catégories, UFC, PFL, ONE…) ; vrais noms des stars 2025-26 |
+| Sports individuels | Commission sur les gains de tournoi ou sur la bourse ; propositions de combat négociables (bourse, prime de victoire, ceintures en jeu), KO, blessures, bilans, champions ; tableaux de tournois joués chaque semaine |
+| Entreprise | Valorisation de l'agence ; levées de fonds (business angels, anciennes stars, fonds, groupes de médias, fonds souverains) avec dilution ; conseil d'administration trimestriel (confiance, éviction possible si vous devenez minoritaire) ; dividendes (prélèvement de 30 %) ; rachat de parts par l'agence ou par le PDG ; vente de parts du PDG ; emprunts bancaires (2, 3, 5 ans, prêt immobilier sur 15 ans) ; achat et revente des locaux ; bureaux régionaux (places de staff, marchés couverts, réputation) ; bilan simplifié |
 | Interface | 6 onglets au pouce, sauvegardes compressées, bouton « Continuer », résumé de la semaine, mode sombre / clair, euro / dollar / franc CFA |
 
 ## Améliorations apportées au cahier des charges (après recherche)
@@ -57,14 +60,12 @@ Les parties sont sauvegardées automatiquement dans le navigateur (3 emplacement
 ## Points à confirmer (repris du cahier des charges)
 
 - Nom définitif : « Mandat : Sports Agency Empire » est utilisé provisoirement.
-- Plateforme : web app installable choisie pour la phase 1 ; un empaquetage Android/iPhone (Capacitor) est possible ensuite sans réécrire le jeu.
-- Vrais noms : utilisés (usage personnel). Un éditeur de données dans le jeu est prévu en phase 4.
+- Plateforme : web app installable ; un empaquetage Android/iPhone (Capacitor) est possible ensuite sans réécrire le jeu.
+- Vrais noms : utilisés (usage personnel). Les données se corrigent dans `js/realdata.js` et `js/realdata2.js`.
 
-## Suite de la feuille de route
+## Pistes pour la suite
 
-- **Phase 2** : NFL et tennis, directeurs financier / marketing / juridique, investisseurs et conseil d'administration, dividendes.
-- **Phase 3** : boxe, MMA, sport auto, bureaux régionaux, rachat d'agences, gestion de patrimoine et d'image des clients.
-- **Phase 4** : équilibrage, éditeur de données, autres sports, version anglaise, succès.
+Équilibrage après parties longues, éditeur de données dans le jeu, version anglaise, succès.
 
 ## Structure du code
 
@@ -76,7 +77,10 @@ js/util.js            hasard, calendrier, formatage de la monnaie
 js/world.js           génération du monde, des joueurs, du staff
 js/engine.js          simulation hebdomadaire et règles du jeu
 js/season.js          calendrier, championnats, coupes, sélections, historique
-js/realdata.js        vrais championnats, clubs et joueurs
+js/realdata.js        vrais championnats, clubs et joueurs (football, basket)
+js/realdata2.js       NFL, MLB, F1/F2, tennis, boxe, MMA
+js/individual.js      tournois de tennis, combats de boxe et de MMA
+js/business.js        actionnariat, conseil, dividendes, banque, immobilier, bureaux régionaux
 js/ui.js              écrans, navigation, actions
 sw.js, manifest       mode hors ligne / installation
 ```

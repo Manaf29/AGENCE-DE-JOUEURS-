@@ -1,4 +1,5 @@
 import { REAL_LEAGUES, EXTRA_NATS } from './realdata.js';
+import { REAL_LEAGUES_2, REAL_INDIVIDUAL, EXTRA_NATS_2 } from './realdata2.js';
 // Données de référence du jeu : noms, villes, ligues, constantes économiques.
 // Tous les joueurs, clubs et agences sont fictifs (seuls les pays et les villes sont réels).
 
@@ -69,6 +70,47 @@ export const NAMES = {
   },
 };
 
+// Prénoms et noms supplémentaires (Amérique latine, Japon, Russie / Europe de l'Est)
+Object.assign(NAMES, {
+  LAT: {
+    f: ['José','Luis','Carlos','Juan','Miguel','Ángel','Rafael','Pedro','Julio','Ramón','Yordan','Wander','Elly','Ronald','Eugenio','Jeremy','Ketel','Junior','Andrés','Diego','Alejandro','Javier','Emmanuel','Starling','Yandy'],
+    l: ['Rodríguez','Martínez','Pérez','Ramírez','Hernández','García','Sánchez','Díaz','Reyes','Cruz','Morales','Ortiz','Castillo','Jiménez','Vargas','Peña','Guerrero','Álvarez','Rosario','Tejada','Mejía','Soto','Marte','Alcántara','Domínguez'],
+  },
+  JPN: {
+    f: ['Shohei','Yoshinobu','Kodai','Seiya','Shota','Roki','Yusei','Naoya','Junto','Takuma','Kenshiro','Yuki','Kei','Taro','Haruto','Ren','Sota','Daiki','Kenta','Ryo'],
+    l: ['Sato','Suzuki','Takahashi','Tanaka','Watanabe','Ito','Yamamoto','Nakamura','Kobayashi','Kato','Yoshida','Yamada','Inoue','Kimura','Hayashi','Shimizu','Mori','Ikeda','Hashimoto','Ishikawa'],
+  },
+  RUS: {
+    f: ['Daniil','Andrey','Karen','Aslan','Magomed','Islam','Petr','Umar','Movsar','Ruslan','Timur','Dmitry','Artem','Ivan','Alexei','Nikita','Sergei','Roman','Kirill','Zaur'],
+    l: ['Ivanov','Smirnov','Kuznetsov','Popov','Volkov','Petrov','Sokolov','Morozov','Novikov','Fedorov','Abdulaev','Gadzhiev','Aliev','Magomedov','Nurmagomedov','Khabilov','Evloev','Yandiev','Pavlov','Orlov'],
+  },
+  EEU: {
+    f: ['Jakub','Tomas','Jiří','Hubert','Kamil','Piotr','Oleksandr','Vasyl','Marek','Lukas','Filip','Mateusz','Ondřej','Viktor','Dominik','Adam','Martin','Pavel','Bogdan','Andrii'],
+    l: ['Novák','Svoboda','Dvořák','Kowalski','Nowak','Wiśniewski','Kovalenko','Shevchenko','Bondarenko','Horvat','Kovač','Babić','Novotný','Procházka','Zieliński','Lewandowski','Melnyk','Tkachenko','Krejčí','Marek'],
+  },
+});
+export const NAME_ALIAS = {
+  DOM: 'LAT', VEN: 'LAT', CUB: 'LAT', MEX: 'LAT', PUR: 'LAT', COL: 'LAT', ARG: 'LAT', PAN: 'LAT', CUW: 'LAT', PER: 'LAT', CHI: 'LAT', URU: 'LAT', ECU: 'LAT', PAR: 'LAT',
+  GBR: 'ENG', AUS: 'ENG', NZL: 'ENG', IRL: 'ENG', SCO: 'ENG', WAL: 'ENG', CAN: 'USA', BAH: 'USA', JAM: 'USA', RSA: 'ENG',
+  CZE: 'EEU', POL: 'EEU', UKR: 'EEU', SVK: 'EEU', CRO: 'SRB', SVN: 'SRB', BIH: 'SRB', MNE: 'SRB', BUL: 'EEU', ROU: 'EEU', HUN: 'EEU', LAT: 'EEU', LTU: 'EEU',
+  BLR: 'RUS', KAZ: 'RUS', UZB: 'RUS', GEO: 'RUS', ARM: 'RUS', KOR: 'JPN', CHN: 'JPN', MON: 'FRA', BEL: 'FRA', SUI: 'GER', AUT: 'GER', NED: 'GER', DEN: 'GER', NOR: 'GER', SWE: 'GER', FIN: 'GER',
+  MAR: 'KSA', ALG: 'KSA', TUN: 'KSA', EGY: 'KSA', UAE: 'KSA', COD: 'CMR', MLI: 'SEN', GUI: 'SEN', BFA: 'CIV', BEN: 'TGO',
+};
+// Prénoms féminins (circuit WTA)
+export const FEMALE = {
+  FRA: ['Caroline','Léolia','Clara','Océane','Chloé','Diane','Fiona','Elsa','Lucie','Manon','Inès','Jade','Lola','Alizé','Kristina'],
+  USA: ['Madison','Jessica','Emma','Hailey','Sloane','Caty','Ashlyn','Alycia','Peyton','Taylor','Danielle','Katie','Sofia','Alexa','Robin'],
+  ENG: ['Emma','Katie','Harriet','Heather','Sonay','Jodie','Francesca','Olivia','Amelia','Lily'],
+  ESP: ['Paula','Sara','Cristina','Jessica','Nuria','Lucía','Marina','Rebeka','Carla','Irene'],
+  LAT: ['María','Camila','Valentina','Nadia','Beatriz','Laura','Daniela','Renata','Julia','Lourdes'],
+  ITA: ['Jasmine','Elisabetta','Martina','Lucia','Camila','Sara','Lisa','Nuria','Giulia','Anna'],
+  GER: ['Laura','Tatjana','Eva','Jule','Anna-Lena','Ella','Noma','Lena','Clara','Sabine'],
+  RUS: ['Mirra','Diana','Ekaterina','Liudmila','Anastasia','Daria','Veronika','Erika','Polina','Anna'],
+  EEU: ['Karolína','Linda','Barbora','Marie','Magda','Marta','Dayana','Iga','Sara','Tereza'],
+  JPN: ['Naomi','Moyuka','Mai','Nao','Ena','Aoi','Yui','Hina','Sakura','Mio'],
+  def: ['Anna','Sara','Maria','Elena','Laura','Nina','Lea','Mia','Eva','Alicia'],
+};
+
 export const NAT_LABEL = {
   FRA: 'France', TGO: 'Togo', CIV: "Côte d'Ivoire", SEN: 'Sénégal', NGA: 'Nigeria', GHA: 'Ghana', CMR: 'Cameroun',
   ESP: 'Espagne', ENG: 'Angleterre', ITA: 'Italie', GER: 'Allemagne', POR: 'Portugal', BRA: 'Brésil', USA: 'États-Unis',
@@ -76,12 +118,12 @@ export const NAT_LABEL = {
 };
 
 const isoFlag = (iso) => iso ? String.fromCodePoint(...[...iso].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65)) : '🏴';
-for (const [code, [label, iso]] of Object.entries(EXTRA_NATS)) NAT_LABEL[code] = label;
+for (const [code, [label]] of Object.entries({ ...EXTRA_NATS, ...EXTRA_NATS_2 })) NAT_LABEL[code] = label;
 export const NAT_FLAG = {
   FRA: '🇫🇷', TGO: '🇹🇬', CIV: '🇨🇮', SEN: '🇸🇳', NGA: '🇳🇬', GHA: '🇬🇭', CMR: '🇨🇲', ESP: '🇪🇸', ENG: '🏴', ITA: '🇮🇹',
   GER: '🇩🇪', POR: '🇵🇹', BRA: '🇧🇷', USA: '🇺🇸', SRB: '🇷🇸', KSA: '🇸🇦',
 };
-for (const [code, [, iso]] of Object.entries(EXTRA_NATS)) NAT_FLAG[code] = isoFlag(iso);
+for (const [code, [, iso]] of Object.entries({ ...EXTRA_NATS, ...EXTRA_NATS_2 })) NAT_FLAG[code] = isoFlag(iso);
 
 // Villes possibles pour le siège. rent = multiplicateur de loyer, tax = impôt sur les bénéfices,
 // markets = ligues "proches" (bonus de réputation et de détection), salary = multiplicateur des salaires du staff.
@@ -90,15 +132,19 @@ export const CITIES = [
   { id: 'abidjan', name: 'Abidjan', country: "Côte d'Ivoire", rent: 0.45, salary: 0.45, tax: 0.25, markets: ['AFR', 'BAFR'], blurb: 'Hub du football ouest-africain, liens forts avec la France.' },
   { id: 'dakar', name: 'Dakar', country: 'Sénégal', rent: 0.4, salary: 0.42, tax: 0.30, markets: ['AFR', 'BAFR'], blurb: 'Académies réputées, talents exportés partout en Europe.' },
   { id: 'lagos', name: 'Lagos', country: 'Nigeria', rent: 0.5, salary: 0.45, tax: 0.30, markets: ['AFR', 'BAFR'], blurb: 'Énorme bassin de joueurs, marché du sponsoring en croissance.' },
-  { id: 'paris', name: 'Paris', country: 'France', rent: 1.2, salary: 1.1, tax: 0.25, markets: ['FRA', 'FRA2', 'BFRA'], blurb: 'Accès à la Ligue française et aux talents francophones.' },
-  { id: 'londres', name: 'Londres', country: 'Royaume-Uni', rent: 1.5, salary: 1.25, tax: 0.25, markets: ['ENG'], blurb: 'Le championnat le plus riche du monde, mais loyers très chers.' },
+  { id: 'paris', name: 'Paris', country: 'France', rent: 1.2, salary: 1.1, tax: 0.25, markets: ['FRA', 'FRA2', 'BFRA', 'ATP', 'WTA', 'MMA'], blurb: 'Accès à la Ligue française et aux talents francophones.' },
+  { id: 'londres', name: 'Londres', country: 'Royaume-Uni', rent: 1.5, salary: 1.25, tax: 0.25, markets: ['ENG', 'F1', 'F2', 'BOX'], blurb: 'Le championnat le plus riche du monde, mais loyers très chers.' },
   { id: 'madrid', name: 'Madrid', country: 'Espagne', rent: 1.0, salary: 1.0, tax: 0.25, markets: ['ESP', 'POR', 'BEUR'], blurb: 'Porte d\'entrée de la péninsule ibérique et de l\'Euroligue.' },
-  { id: 'newyork', name: 'New York', country: 'États-Unis', rent: 1.6, salary: 1.35, tax: 0.28, markets: ['LPA', 'USA'], blurb: 'Capitale du basket pro et du sponsoring.' },
-  { id: 'losangeles', name: 'Los Angeles', country: 'États-Unis', rent: 1.4, salary: 1.3, tax: 0.29, markets: ['LPA', 'USA'], blurb: 'Stars, médias et marques : le paradis du sponsoring.' },
+  { id: 'newyork', name: 'New York', country: 'États-Unis', rent: 1.6, salary: 1.35, tax: 0.28, markets: ['LPA', 'USA', 'NFL', 'MLB', 'BOX'], blurb: 'Capitale du basket pro et du sponsoring.' },
+  { id: 'losangeles', name: 'Los Angeles', country: 'États-Unis', rent: 1.4, salary: 1.3, tax: 0.29, markets: ['LPA', 'USA', 'NFL', 'MLB', 'MMA'], blurb: 'Stars, médias et marques : le paradis du sponsoring.' },
+  { id: 'miami', name: 'Miami', country: 'États-Unis', rent: 1.3, salary: 1.2, tax: 0.255, markets: ['NFL', 'MLB', 'LPA', 'F1', 'ATP', 'WTA'], blurb: 'Pas d\'impôt sur le revenu en Floride, porte de l\'Amérique latine.' },
+  { id: 'lasvegas', name: 'Las Vegas', country: 'États-Unis', rent: 1.0, salary: 1.0, tax: 0.21, markets: ['BOX', 'MMA', 'NFL'], blurb: 'Capitale mondiale des combats : siège de l\'UFC et des grands galas de boxe.' },
+  { id: 'monaco', name: 'Monaco', country: 'Monaco', rent: 2.2, salary: 1.5, tax: 0.25, markets: ['F1', 'F2', 'ATP', 'WTA'], blurb: 'Résidence des pilotes et des joueurs de tennis. Très cher, très prestigieux.' },
+  { id: 'riyad', name: 'Riyad', country: 'Arabie saoudite', rent: 0.9, salary: 1.1, tax: 0.20, markets: ['KSA', 'BOX', 'MMA'], blurb: 'Saudi Pro League et méga-galas de boxe financés par le royaume.' },
 ];
 
 // Ligues réelles (voir realdata.js). level = niveau moyen, wealth = multiplicateur de salaires/indemnités
-export const LEAGUES = REAL_LEAGUES;
+export const LEAGUES = [...REAL_LEAGUES, ...REAL_LEAGUES_2, ...REAL_INDIVIDUAL.map((l) => ({ ...l, ind: true, clubs: [] }))];
 
 export const CLUB_SUFFIX_FOOT = ['FC', 'Athletic', 'United', 'Sporting', 'Racing', 'Olympique', 'AS', 'Stade', 'Real', 'Inter', 'Dynamo', 'City', 'Étoile'];
 export const CLUB_SUFFIX_BASK = ['Titans', 'Falcons', 'Royals', 'Storm', 'Kings', 'Wolves', 'Comets', 'Hawks', 'Giants', 'Blaze', 'Lions', 'Knights', 'Thunder', 'Pumas', 'Sharks', 'Rockets'];
@@ -106,21 +152,49 @@ export const CLUB_SUFFIX_BASK = ['Titans', 'Falcons', 'Royals', 'Storm', 'Kings'
 export const POS = {
   foot: ['GB', 'DEF', 'MIL', 'ATT'],
   bask: ['MEN', 'ARR', 'AIL', 'AF', 'PIV'],
+  nfl: ['QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K'],
+  mlb: ['SP', 'RP', 'C', '1B', '2B', '3B', 'SS', 'OF', 'DH'],
+  auto: ['PIL'],
+  tennis: ['ATP', 'WTA'],
+  boxe: ['HEAVY', 'CRUISER', 'LHEAVY', 'SMID', 'MID', 'WELTER', 'LIGHT', 'FEATHER', 'BANTAM'],
+  mma: ['HEAVY', 'LHEAVY', 'MID', 'WELTER', 'LIGHT', 'FEATHER', 'BANTAM', 'FLY'],
+};
+// Répartition des postes dans un effectif généré
+export const POS_WEIGHT = {
+  nfl: { QB: 2, RB: 2, WR: 4, TE: 2, OL: 6, DL: 5, LB: 4, CB: 4, S: 3, K: 1 },
+  mlb: { SP: 6, RP: 7, C: 2, '1B': 2, '2B': 2, '3B': 2, SS: 2, OF: 5, DH: 1 },
 };
 export const POS_LABEL = {
   GB: 'Gardien', DEF: 'Défenseur', MIL: 'Milieu', ATT: 'Attaquant',
   MEN: 'Meneur', ARR: 'Arrière', AIL: 'Ailier', AF: 'Ailier fort', PIV: 'Pivot',
+  QB: 'Quarterback', RB: 'Running back', WR: 'Wide receiver', TE: 'Tight end', OL: 'Ligne offensive', DL: 'Ligne défensive', LB: 'Linebacker', CB: 'Cornerback', S: 'Safety', K: 'Kicker',
+  SP: 'Lanceur partant', RP: 'Releveur', C: 'Receveur', '1B': 'Première base', '2B': 'Deuxième base', '3B': 'Troisième base', SS: 'Arrêt-court', OF: 'Voltigeur', DH: 'Frappeur désigné',
+  PIL: 'Pilote', ATP: 'Simple messieurs', WTA: 'Simple dames',
+  HEAVY: 'Poids lourds', CRUISER: 'Lourds-légers', LHEAVY: 'Mi-lourds', SMID: 'Super-moyens', MID: 'Poids moyens', WELTER: 'Welters', LIGHT: 'Poids légers', FEATHER: 'Poids plumes', BANTAM: 'Poids coqs', FLY: 'Poids mouches',
 };
 
+// team : sport d'équipe (clubs, championnats) · ind : sport individuel · mode : type de classement
+// squad : taille d'effectif · xi : titulaires · retire : âge de retraite · cy : saison sur l'année civile (semaine de reprise)
 export const SPORTS = {
-  foot: { id: 'foot', name: 'Football', icon: '⚽', available: true },
-  bask: { id: 'bask', name: 'Basket', icon: '🏀', available: true },
-  nfl: { id: 'nfl', name: 'Football US', icon: '🏈', available: false, phase: 2 },
-  tennis: { id: 'tennis', name: 'Tennis', icon: '🎾', available: false, phase: 2 },
-  boxe: { id: 'boxe', name: 'Boxe', icon: '🥊', available: false, phase: 3 },
-  mma: { id: 'mma', name: 'MMA', icon: '🥋', available: false, phase: 3 },
-  auto: { id: 'auto', name: 'Sport auto', icon: '🏎️', available: false, phase: 3 },
+  foot: { id: 'foot', name: 'Football', icon: '⚽', available: true, team: true, mode: 'foot', squad: 18, xi: 11, retire: 34, fees: true,
+    desc: 'Mercato été/hiver, transferts avec indemnités, commissions plafonnées à 3-5 %.' },
+  bask: { id: 'bask', name: 'Basket', icon: '🏀', available: true, team: true, mode: 'wpct', squad: 12, xi: 8, retire: 35, draft: { lg: 'LPA', wy: 50, n: 30 },
+    desc: 'NBA, EuroLeague : draft en juin, agence libre en juillet, commission plafonnée à 4 %.' },
+  nfl: { id: 'nfl', name: 'Football américain', icon: '🏈', available: true, team: true, mode: 'wpct', squad: 28, xi: 22, retire: 33, draft: { lg: 'NFL', wy: 42, n: 40 },
+    desc: 'NFL : 32 franchises, agence libre en mars, draft fin avril, Super Bowl en février. Commission plafonnée à 3 %.' },
+  mlb: { id: 'mlb', name: 'Baseball', icon: '⚾', available: true, team: true, mode: 'wpct', squad: 26, xi: 13, retire: 37, cy: 34, draft: { lg: 'MLB', wy: 1, n: 30 },
+    desc: 'MLB : 162 matchs de mars à septembre, World Series en octobre, agence libre l\'hiver. Commission d\'usage 4-5 %.' },
+  auto: { id: 'auto', name: 'Sport auto', icon: '🏎️', available: true, team: true, mode: 'race', squad: 2, xi: 2, retire: 40, cy: 33,
+    desc: 'Formule 1 et Formule 2 : 24 Grands Prix, 22 baquets, contrats des pilotes et sponsors personnels. Commission 10 à 20 %.' },
+  tennis: { id: 'tennis', name: 'Tennis', icon: '🎾', available: true, ind: true, retire: 35, cy: 26,
+    desc: 'Circuits ATP et WTA : Grands Chelems, Masters 1000, classement mondial. Commission sur les gains et surtout le sponsoring.' },
+  boxe: { id: 'boxe', name: 'Boxe', icon: '🥊', available: true, ind: true, combat: true, retire: 38, cy: 26,
+    desc: 'Combats négociés avec les promoteurs, ceintures mondiales, bourses de plusieurs millions. Commission sur la bourse jusqu\'à 33 %.' },
+  mma: { id: 'mma', name: 'MMA', icon: '🥋', available: true, ind: true, combat: true, retire: 38, cy: 26,
+    desc: 'UFC, PFL et autres ligues : bourses et primes de victoire, ceintures par catégorie. Commission de 10 à 20 %.' },
 };
+export const SPORT_IDS = Object.keys(SPORTS);
+export const TEAM_SPORTS = SPORT_IDS.filter((k) => SPORTS[k].team);
 
 // Règles de commission inspirées des règlements réels (FIFA FFAR 2023, NBPA, usages du sponsoring).
 export const COMMISSION_RULES = {
@@ -130,6 +204,18 @@ export const COMMISSION_RULES = {
   bask: { salaryDefault: 0.04, salaryCap: 0.04, transferDefault: 0, transferCap: 0,
     note: 'Inspiré du règlement du syndicat des joueurs NBA : commission plafonnée à 4 % du contrat de jeu. Pas d\'indemnités de transfert en NBA.',
     mandateMaxYears: 3 },
+  nfl: { salaryDefault: 0.03, salaryCap: 0.03, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'le contrat',
+    note: 'Règle du syndicat des joueurs NFL (NFLPA) : 3 % maximum du contrat du joueur. Pas d\'indemnités de transfert : les joueurs changent d\'équipe en fin de contrat (agence libre) ou par échange.' },
+  mlb: { salaryDefault: 0.05, salaryCap: 0.05, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'le contrat',
+    note: 'Baseball (MLBPA) : pas de plafond officiel, l\'usage est de 4 à 5 % du contrat. Agence libre l\'hiver, après les World Series.' },
+  auto: { salaryDefault: 0.10, salaryCap: 0.20, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'le salaire',
+    note: 'Pilotes : pas de règlement fédéral sur les managers. L\'usage est de 10 à 20 % du salaire versé par l\'écurie, plus les sponsors personnels.' },
+  tennis: { salaryDefault: 0.10, salaryCap: 0.20, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'les gains en tournoi',
+    note: 'Tennis : pas de plafond. Les agences prennent en général autour de 10 % des gains en tournoi et 15 à 20 % du sponsoring, qui fait l\'essentiel des revenus des joueurs.' },
+  boxe: { salaryDefault: 0.15, salaryCap: 0.33, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'la bourse',
+    note: 'Boxe : de nombreuses commissions athlétiques plafonnent la part du manager à 33 % de la bourse. L\'usage est de 10 à 20 %.' },
+  mma: { salaryDefault: 0.15, salaryCap: 0.20, transferDefault: 0, transferCap: 0, mandateMaxYears: 3, base: 'la bourse',
+    note: 'MMA : les managers prennent en général 10 à 20 % de la bourse et des primes. Les contrats sont signés avec les organisations (UFC, PFL…).' },
   sponsor: { default: 0.15, min: 0.10, max: 0.20,
     note: 'Le sponsoring n\'est pas plafonné par les fédérations : 10 à 20 % selon les usages. C\'est la vraie source d\'argent de l\'agence.' },
 };
@@ -165,6 +251,8 @@ export const RIVAL_NAMES = [
   'Summit Mandate', 'Teranga Sports', 'Ubuntu Athletes', 'Vertex Agency', 'Westside Hoops Mgmt', 'Zénith Représentation',
   'Black Star Agency', 'Sahel Sports', 'Lagune Management', 'Rhein Sport Berater', 'Calcio Procuratori', 'Lusitania Agentes',
   'Empire Hoops', 'Diamond Court Agency',
+  'Gridiron Elite Sports', 'Touchdown Talent Group', 'Bullpen Partners', 'Home Run Agency', 'Paddock Partners', 'Pole Position Management',
+  'Baseline Tennis Group', 'Grand Chelem Conseil', 'Knockout Management', 'Ringside Partners', 'Cage Masters Management', 'Fight Capital',
 ];
 
 export const BRANDS = ['Strydon', 'Velox', 'Nordline', 'Kairo Sport', 'Aurum Watches', 'Pulse Energy', 'Zenith Mobile', 'Baobab Telecom',
@@ -228,3 +316,21 @@ export const CURRENCIES = {
   USD: { symbol: '$', rate: 1.08, name: 'Dollar' },
   XOF: { symbol: 'FCFA', rate: 655.957, name: 'Franc CFA' },
 };
+
+// ---------- Entreprise : investisseurs, conseil, banque ----------
+// part : fourchette de capital demandée · seats : sièges au conseil · demand : exigence (croissance, dividendes, prudence)
+// perk : avantage apporté (réputation dans un sport, réseau…)
+export const INVESTOR_TYPES = [
+  { id: 'angel', name: 'Business angel', icon: '😇', min: 0.04, max: 0.12, seats: 0, demand: 'aucune', patience: 1.3, names: ['Kofi Mensah (entrepreneur)', 'Claire Fontaine (ex-banquière)', 'Ibrahim Sow (homme d\'affaires)', 'Marco Bellini (industriel)'],
+    desc: 'Petit ticket, patient, ne siège pas au conseil.' },
+  { id: 'star', name: 'Ancienne star du sport', icon: '🌟', min: 0.05, max: 0.15, seats: 1, demand: 'image', patience: 1.1, perk: 'rep', names: ['Une légende du football africain', 'Un ancien meneur NBA', 'Un ancien champion de boxe', 'Une ancienne numéro 1 mondiale de tennis'],
+    desc: 'Apporte son réseau : +5 de réputation dans son sport. Un siège au conseil.' },
+  { id: 'fonds', name: 'Fonds de capital-investissement', icon: '🏦', min: 0.15, max: 0.35, seats: 1, demand: 'croissance', patience: 0.8, names: ['Kintampo Capital', 'Atlantic Growth Partners', 'Sahel Equity', 'Northbridge Capital', 'Rive Gauche Investissement'],
+    desc: 'Gros ticket. Exige de la croissance et une sortie dans quelques années.' },
+  { id: 'media', name: 'Groupe médias et sport', icon: '📺', min: 0.20, max: 0.45, seats: 2, demand: 'dividendes', patience: 1.0, perk: 'sponsor', names: ['Groupe Horizon Médias', 'Pan-African Sports Network', 'Stellar Media Group'],
+    desc: 'Très gros ticket, deux sièges. Ouvre ses carnets de marques (sponsoring plus fréquent). Attend des dividendes.' },
+  { id: 'souverain', name: 'Fonds souverain', icon: '🏛️', min: 0.20, max: 0.40, seats: 2, demand: 'prestige', patience: 0.9, names: ['Fonds d\'investissement du Golfe', 'Fonds stratégique national'],
+    desc: 'Ticket énorme. Veut une agence dans le top mondial.' },
+];
+export const DIVIDEND_TAX = 0.30; // prélèvement forfaitaire sur les dividendes du PDG
+export const OFFICE_PRICE_YEARS = 13; // prix d'achat d'un local = 13 ans de loyer

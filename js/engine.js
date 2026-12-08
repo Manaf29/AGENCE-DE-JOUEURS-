@@ -1,8 +1,10 @@
 // Moteur de simulation hebdomadaire : matchs, détection, démarchage, marché, finances, événements.
-import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS, NAT_LABEL, INVESTMENTS } from './data.js';
+import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS, NAT_LABEL, INVESTMENTS, SPORT_IDS, TEAM_SPORTS, LEAGUES, POS_LABEL } from './data.js';
 import { rand, randi, pick, chance, clamp, gauss, weightedPick, shuffle, sum, weekOfYear, seasonOf, monthKey, money, pct, fmtMonthKey, fmtDate } from './util.js';
-import { leagueById, marketValue, expectedSalary, genStaff, staffSkill, staffSalary, nextId, genYouth, genCollegeProspect } from './world.js';
+import { leagueById, marketValue, expectedSalary, expectedEarnings, genStaff, staffSkill, staffSalary, nextId, genYouth, genCollegeProspect, seasonEndWeek, buildLeagues, genFreePool, addMissingRivals, assignRivalAgents, DEFAULT_LG } from './world.js';
 import * as SE from './season.js';
+import * as IND from './individual.js';
+import * as BZ from './business.js';
 
 // ---------- Accès rapides ----------
 export const city = (S) => CITIES.find((c) => c.id === S.agency.city);
@@ -10,14 +12,18 @@ export const office = (S) => OFFICES[S.agency.office - 1];
 export const clients = (S, sport) => Object.values(S.players).filter((p) => p.ag === 'P' && (!sport || p.sp === sport));
 export const staffList = (S, role) => Object.values(S.staff).filter((s) => !role || s.role === role);
 export const clubOf = (S, p) => (p.club ? S.clubs[p.club] : null);
-export const leagueOf = (S, p) => (p.club ? leagueById[S.clubs[p.club].lg] : null);
+export const leagueOf = (S, p) => (p.club ? leagueById[S.clubs[p.club].lg] : p.lg ? leagueById[p.lg] : null);
 export const agentClients = (S, sid) => clients(S).filter((p) => p.mand?.agent === sid);
 export const agentCapacity = (s) => 5 + Math.round(s.a.rig / 4) + (s.level === 'senior' ? 2 : 0);
 export const ownerName = (S, ag) => (ag === 'P' ? S.agency.name : ag ? S.rivals[ag]?.name : null);
 
 export function agencyRep(S, sport) {
-  return clamp(S.agency.rep[sport] + office(S).prestige + Math.min(6, S.boss.image / 6), 0, 100);
+  const mk = BZ.allMarkets(S);
+  const branch = (S.agency.branches || []).some((b) => CITIES.find((c) => c.id === b.city)?.markets.some((m) => leagueById[m]?.sport === sport)) ? 3 : 0;
+  return clamp((S.agency.rep[sport] || 0) + office(S).prestige + Math.min(6, S.boss.image / 6) + branch + (mk.length > 6 ? 1 : 0), 0, 100);
 }
+// Contrat d'une durée en années : en sport auto, il se termine après le dernier Grand Prix
+const contractEnd = (S, p, years) => (p.sp === 'auto' ? seasonEndWeek(S, years) : S.week + years * 52);
 
 export function salaryCommissionRate(S, p, sal = p.sal) {
   const pctSet = p.mand?.pct ?? S.agency.comm[p.sp];
@@ -25,7 +31,7 @@ export function salaryCommissionRate(S, p, sal = p.sal) {
     const r = COMMISSION_RULES.foot;
     return Math.min(pctSet, sal > r.richThreshold ? r.salaryCapRich : r.salaryCap);
   }
-  return Math.min(pctSet, COMMISSION_RULES.bask.salaryCap);
+  return Math.min(pctSet, COMMISSION_RULES[p.sp].salaryCap);
 }
 
 // ---------- Répartition des commissions (agence / agent) ----------
@@ -51,6 +57,15 @@ export function commPreview(S, type, p, d = {}) {
       if (years > 1) lines.push(split(S, p, sal * rate * years, `Sur ${years} ans de ${type === 'mandate' ? 'mandat' : 'contrat'}`));
     }
   }
+  if (type === 'mandate' && SPORTS[p.sp].ind) {
+    const rate = salaryCommissionRate(S, p, 0);
+    lines.push(split(S, p, expectedEarnings(p) * rate, `Commission estimée sur ${COMMISSION_RULES[p.sp].base} (${pct(rate, 1)})`, '/an'));
+  }
+  if (type === 'fight' && d.purse) {
+    const rate = salaryCommissionRate(S, p, 0);
+    lines.push(split(S, p, d.purse * rate, `Commission sur la bourse (${pct(rate, 1)})`));
+    if (d.bonus) lines.push(split(S, p, d.bonus * rate, 'Sur la prime de victoire (si victoire)'));
+  }
   if (type === 'sponsor' && d.amt) {
     lines.push(split(S, p, d.amt * S.agency.comm.sponsor, `Commission sponsoring (${pct(S.agency.comm.sponsor)})`, '/an'));
     if (d.years > 1) lines.push(split(S, p, d.amt * S.agency.comm.sponsor * d.years, `Sur ${d.years} ans`));
@@ -74,7 +89,31 @@ export function migrate(S) {
     for (const p of Object.values(S.players)) { p.hist = p.hist || []; delete p.last; }
     S.v = 2;
   }
+  if ((S.v || 1) < 3) {
+    // Nouveaux sports : NFL, MLB, F1/F2, tennis, boxe, MMA
+    const haveLg = new Set(Object.values(S.clubs).map((c) => c.lg));
+    const missing = LEAGUES.filter((l) => !haveLg.has(l.id) && !(l.ind && Object.values(S.players).some((p) => p.lg === l.id)));
+    const created = buildLeagues(S, missing);
+    const newSports = [...new Set(missing.map((l) => l.sport))];
+    genFreePool(S, newSports.filter((sp) => sp !== 'foot' && sp !== 'bask'));
+    addMissingRivals(S);
+    assignRivalAgents(S, created.concat(Object.values(S.players).filter((p) => newSports.includes(p.sp))));
+    for (const sp of SPORT_IDS) {
+      if (S.agency.rep[sp] == null) S.agency.rep[sp] = 8;
+      if (S.agency.comm[sp] == null) S.agency.comm[sp] = COMMISSION_RULES[sp].salaryDefault;
+    }
+    if (S.tables) SE.resetTables(S, newSports); else SE.resetTables(S);
+    const inv = S.agency.investor;
+    S.agency.holders = inv ? [{ id: 'h0', name: inv.name || 'Kintampo Capital', type: 'fonds', share: inv.share || 1 - S.agency.owner, invested: inv.amount || 900000, seats: 1, since: 0, recv: 0 }] : [];
+    delete S.agency.investor;
+    S.v = 3;
+  }
   if (!S.tables) SE.resetTables(S);
+  S.agency.holders = S.agency.holders || [];
+  S.agency.branches = S.agency.branches || [];
+  if (S.agency.owned === undefined) S.agency.owned = null;
+  S.loans = S.loans || [];
+  S.board = S.board || { conf: 65, log: [] };
   S.offers = S.offers || [];
   S.cups = S.cups || {};
   S.honours = S.honours || [];
@@ -201,24 +240,26 @@ export function releaseClient(S, p, reason = '', toRival = null) {
 // ---------- Négociations ----------
 // Le club (ou la marque) a une limite cachée. On peut la chercher en plusieurs allers-retours ;
 // trop demander ou trop insister fait claquer la porte.
-const NEGO_KEYS = { transfer: ['fee', 'sal'], contract: ['sal'], renewal: ['sal'], sponsor: ['amt'] };
+const NEGO_KEYS = { transfer: ['fee', 'sal'], contract: ['sal'], renewal: ['sal'], sponsor: ['amt'], fight: ['purse'] };
 const negoRound = (k, v) => (k === 'fee' ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
-export const negoParty = (S, a) => (a.type === 'sponsor' ? a.data.brand : S.clubs[a.data.buyer || a.data.club || S.players[a.data.pid]?.club]?.name || 'Le club');
+export const negoParty = (S, a) => (a.type === 'sponsor' ? a.data.brand : a.type === 'fight' ? a.data.promoter : S.clubs[a.data.buyer || a.data.club || S.players[a.data.pid]?.club]?.name || 'Le club');
 export function negoText(a, o) {
   if (a.type === 'transfer') return `${money(o.fee)} d'indemnité · ${money(o.sal)}/an`;
   if (a.type === 'sponsor') return `${money(o.amt)}/an`;
+  if (a.type === 'fight') return `${money(o.purse)} de bourse`;
   return `${money(o.sal)}/an`;
 }
 function negoLimits(S, a) {
   const d = a.data; const p = S.players[d.pid];
   const c = S.clubs[d.buyer || d.club || p?.club];
-  const bonus = (c?.rel || 0) / 400 + S.boss.image / 500 + (p && p.form > 3 ? 0.04 : 0) + (p && a.type !== 'sponsor' && c ? Math.max(0, p.ab - avgSquad(S, c.id)) / 100 : 0);
+  const bonus = (c?.rel || 0) / 400 + S.boss.image / 500 + (p && p.form > 3 ? 0.04 : 0) + (a.type === 'fight' && a.data.title ? 0.08 : 0) + (p && a.type !== 'sponsor' && c ? Math.max(0, p.ab - avgSquad(S, c.id)) / 100 : 0);
   const room = () => 1 + rand(0.06, 0.3) + bonus;
   const lim = {};
   if (a.type === 'transfer') {
     lim.fee = negoRound('fee', Math.max(d.fee * room(), Math.min(p.val * rand(0.95, 1.25), d.fee * 1.7)));
     lim.sal = negoRound('sal', d.sal * room());
   } else if (a.type === 'sponsor') lim.amt = negoRound('amt', d.amt * (room() + 0.1));
+  else if (a.type === 'fight') lim.purse = negoRound('purse', d.purse * room());
   else lim.sal = negoRound('sal', d.sal * room());
   return lim;
 }
@@ -235,7 +276,7 @@ function negoWalk(S, a) {
   if (!p) return;
   if (a.type === 'transfer' && playerWantsMove(S, p, S.clubs[a.data.buyer], a.data.sal) > 0.5) p.sat = clamp(p.sat - 10, 0, 100);
   if (a.type === 'renewal') p.noRenew = true;
-  addNews(S, `❌ ${party} met fin aux discussions pour ${p.n}${a.type === 'renewal' ? ' : pas de prolongation, il partira libre en fin de contrat' : ''}.`, 'bad', p.id);
+  addNews(S, `❌ ${party} met fin aux discussions pour ${p.n}${a.type === 'renewal' ? ' : pas de prolongation, il partira libre en fin de contrat' : a.type === 'fight' ? ' : le combat ne se fera pas' : ''}.`, 'bad', p.id);
 }
 // « Faire négocier » : l'agent référent négocie seul, selon son talent.
 function agentNego(S, a, boss = false) {
@@ -320,7 +361,7 @@ function doTransfer(S, p, buyerId, fee, sal, years) {
   const to = S.clubs[buyerId];
   if (p.club && (p.st?.m || p.capsS)) SE.closeStint(S, p, seasonOf(S.week));
   p.joined = S.week;
-  p.club = buyerId; p.sal = Math.round(sal / 1000) * 1000; p.cEnd = S.week + years * 52; p.wantsMove = false; p.college = false;
+  p.club = buyerId; p.sal = Math.round(sal / 1000) * 1000; p.cEnd = contractEnd(S, p, years); p.wantsMove = false; p.college = false;
   p.val = marketValue(p, S);
   if (p.ag === 'P') {
     const det = commPreview(S, fee ? 'transfer' : 'contract', p, { fee, sal: p.sal, years }).map(commText);
@@ -372,7 +413,7 @@ const HANDLERS = {
     const p = S.players[pid];
     if (!p || p.ag !== 'P' || !p.club) return {};
     const done = (s) => {
-      p.sal = Math.round(s / 1000) * 1000; p.cEnd = S.week + years * 52; p.sat = clamp(p.sat + 6, 0, 100);
+      p.sal = Math.round(s / 1000) * 1000; p.cEnd = contractEnd(S, p, years); p.sat = clamp(p.sat + 6, 0, 100);
       // Prime de signature : commission sur la hausse de salaire (pour le foot, payée par le club)
       addNews(S, `📝 ${p.n} prolonge avec ${clubOf(S, p).name} jusqu'en ${2026 + Math.floor(p.cEnd / 52) + 1} (${money(p.sal)}/an).`, 'good', pid, { det: commPreview(S, 'renewal', p, { sal: p.sal, years }).map(commText) });
     };
@@ -432,6 +473,22 @@ const HANDLERS = {
     if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
     return { msg: 'Offre déclinée.' };
   },
+  fight(S, a, opt) {
+    const p = S.players[a.data.pid];
+    const o = S.players[a.data.opp];
+    if (!p || p.ag !== 'P') return {};
+    if (opt === 'accept') {
+      if (!o || o.fight || o.inj || p.fight || p.inj) return { msg: 'L\'adversaire n\'est plus disponible : combat annulé.' };
+      IND.scheduleFight(S, p, o, a.data);
+      p.sat = clamp(p.sat + (a.data.title ? 10 : 4), 0, 100);
+      addNews(S, `${SPORTS[p.sp].icon} Combat signé : ${p.n} affrontera ${o.n}${a.data.title ? ` (titre ${a.data.belts.join(' / ')})` : ''} le ${fmtDate(a.data.w)} à ${a.data.venue}. Bourse : ${money(a.data.purse)}${a.data.bonus ? ` + ${money(a.data.bonus)} en cas de victoire` : ''}.`, 'good', p.id, { det: commPreview(S, 'fight', p, a.data).map(commText) });
+      return { msg: `Combat contre ${o.n} signé.` };
+    }
+    if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
+    p.sat = clamp(p.sat - (a.data.title ? 14 : 4), 0, 100);
+    if (a.data.title) addNews(S, `😠 ${p.n} ne comprend pas pourquoi vous avez refusé un combat pour le titre.`, 'bad', p.id);
+    return { msg: 'Combat refusé.' };
+  },
   scandal(S, a, opt) {
     const p = S.players[a.data.pid];
     if (!p) return {};
@@ -457,11 +514,14 @@ const HANDLERS = {
   inquiry(S, a, opt) {
     const legal = a.data.cost;
     if (opt === 'lawyer') { spend(S, 'Frais juridiques', legal); return { msg: 'Le cabinet d\'avocats a bouclé le dossier. Aucune sanction.' }; }
-    if (chance(0.5)) { const fine = legal * 3; spend(S, 'Amendes', fine); S.agency.rep.foot = clamp(S.agency.rep.foot - 2, 0, 99); S.agency.rep.bask = clamp(S.agency.rep.bask - 2, 0, 99); addNews(S, `⚖️ La fédération inflige une amende de ${money(fine)} à l'agence.`, 'bad'); return { msg: 'Sanction prononcée.' }; }
+    if (chance(0.5)) { const fine = legal * 3; spend(S, 'Amendes', fine); for (const sp of S.agency.divisions) S.agency.rep[sp] = clamp(S.agency.rep[sp] - 2, 0, 99); addNews(S, `⚖️ La fédération inflige une amende de ${money(fine)} à l'agence.`, 'bad'); return { msg: 'Sanction prononcée.' }; }
     return { msg: 'L\'enquête est classée sans suite.' };
   },
   offer(S, a, opt) { // offre de rachat de l'agence par une agence géante
-    if (opt === 'sell') { S.gameOver = { reason: 'sold', amount: a.data.amount }; return { msg: 'Vous avez vendu l\'agence.' }; }
+    if (opt === 'sell') {
+      if (!BZ.bossControls(S) && S.board.conf < 50) return { msg: 'Le conseil d\'administration bloque la vente.' };
+      S.gameOver = { reason: 'sold', amount: a.data.amount }; return { msg: 'Vous avez vendu l\'agence.' };
+    }
     return { msg: 'Offre refusée. Vous restez seul maître à bord.' };
   },
 };
@@ -511,13 +571,13 @@ export function bossInterview(S, cid) {
 // ---------- Gestion de l'entreprise ----------
 export function refreshMarket(S, channel = 'free') {
   const cnt = channel === 'hunter' ? 5 : 9;
-  const repAvg = (S.agency.rep.foot + S.agency.rep.bask) / 2 + office(S).prestige * 2;
+  const repAvg = Math.max(...S.agency.divisions.map((sp) => S.agency.rep[sp] || 0)) + office(S).prestige * 2;
   const baseQ = clamp(6 + repAvg / 12, 6, 15);
   const out = [];
   for (let i = 0; i < cnt; i++) {
     const role = weightedPick(Object.keys(ROLES), (r) => (r === 'director' ? (S.agency.office >= 2 ? 0.6 : 0) : r === 'agent' ? 3 : r === 'secretary' ? 1.5 : 2));
     const q = channel === 'hunter' ? baseQ + randi(3, 6) : baseQ + randi(-3, 2);
-    const s = genStaff(S, role, q, { sport: pick(S.agency.divisions.concat(['foot', 'bask'])) });
+    const s = genStaff(S, role, q, { sport: pick(S.agency.divisions.concat(S.agency.divisions, [pick(SPORT_IDS)])) });
     if (channel === 'hunter') { s.sal = Math.round(s.sal * 1.1 / 50) * 50; }
     s.fuzz = channel === 'hunter' ? 1 : 3;
     out.push(s);
@@ -529,11 +589,11 @@ export function refreshMarket(S, channel = 'free') {
 export function hireStaff(S, cid) {
   const c = S.market.find((x) => x.id === cid);
   if (!c) return 'Candidat introuvable.';
-  if (Object.keys(S.staff).length >= office(S).cap) return `Vos locaux sont pleins (${office(S).cap} places). Déménagez d'abord.`;
+  if (Object.keys(S.staff).length >= BZ.staffCapacity(S)) return `Vos locaux sont pleins (${BZ.staffCapacity(S)} places). Déménagez ou ouvrez un bureau régional.`;
   if (c.role === 'director' && S.agency.office < 2) return 'Un directeur de division demande au moins un bureau moyen.';
   // Les bons profils hésitent à rejoindre une petite agence
   const repNeed = (staffSkill(c) - 10) * 4;
-  const rep = Math.max(S.agency.rep.foot, S.agency.rep.bask) + office(S).prestige * 2;
+  const rep = Math.max(...SPORT_IDS.map((sp) => S.agency.rep[sp] || 0)) + office(S).prestige * 2;
   if (repNeed > rep + 12 && !chance(0.35)) { S.market = S.market.filter((x) => x.id !== cid); return `${c.n} a décliné : votre agence n'est pas encore assez prestigieuse pour lui.`; }
   const hire = { ...c }; delete hire.fuzz; delete hire.interviewed;
   hire.hired = S.week; hire.mor = 75;
@@ -589,12 +649,15 @@ export function openDivision(S, sport) {
 export function moveOffice(S, lvl) {
   const o = OFFICES[lvl - 1];
   const n = Object.keys(S.staff).length;
-  if (n > o.cap) return `Trop de personnel (${n}) pour ${o.cap} places.`;
+  const capO = o.cap + (S.agency.branches?.length || 0) * BZ.BRANCH_CAP;
+  if (n > capO) return `Trop de personnel (${n}) pour ${capO} places.`;
+  let sold = '';
+  if (S.agency.owned) sold = ` ${BZ.sellBuilding(S)}`;
   const cost = Math.round(o.rent * city(S).rent * 2);
   spend(S, 'Déménagement', cost);
   S.agency.office = lvl;
   addNews(S, `🏢 L'agence s'installe : ${o.name}.`, 'good');
-  return `Déménagement effectué (${money(cost)}).`;
+  return `Déménagement effectué (${money(cost)}).${sold}`;
 }
 
 export function buyItem(S, id) {
@@ -690,13 +753,15 @@ export function advanceWeek(S) {
   const wy = weekOfYear(w);
 
   if (wy === 0) newSeason(S);
+  for (const sp of SPORT_IDS) if (SPORTS[sp].cy === wy) yearRollover(S, sp);
   calendarNews(S, wy);
 
   const str = SE.clubStrengths(S);
   simulateMatches(S);
-  SE.playLeagueWeek(S, str);
+  raceNews(S, SE.playLeagueWeek(S, str));
   seasonEvents(S, str);
   for (const sp of ['foot', 'bask']) if (SE.isIntlWeek(sp, w)) intlWeek(S, sp);
+  individualWeek(S, wy);
   progressTraining(S);
   runScouting(S);
   runPitches(S);
@@ -704,7 +769,7 @@ export function advanceWeek(S) {
   runContracts(S);
   runRandomEvents(S);
   expireApprovals(S);
-  if (wy === 50) runDraft(S);
+  for (const sp of SPORT_IDS) if (SPORTS[sp].draft?.wy === wy) runDraft(S, sp);
 
   if (monthKey(w) !== prevMonth) monthly(S, prevMonth);
   if (wy === 25) publishRankings(S);
@@ -732,44 +797,179 @@ export function advanceWeek(S) {
   return S.weekLog;
 }
 
-function newSeason(S) {
-  // Vieillissement, retraites, nouveaux jeunes, archivage des stats
+// Fin d'année sportive pour une liste de sports : vieillissement, retraites, archivage des stats, effectifs
+function yearEnd(S, sports, histSeason) {
   for (const p of Object.values(S.players)) {
+    if (!sports.includes(p.sp)) continue;
     p.age++;
-    SE.closeStint(S, p, seasonOf(S.week) - 1);
-    p.st = { m: 0, g: 0, a: 0, r: 0, pts: 0 };
-    const retireAge = p.sp === 'foot' ? 34 : 35;
-    if (p.age >= retireAge && chance((p.age - retireAge + 1) * 0.3 + (p.ab < 55 ? 0.2 : 0))) {
+    SE.closeStint(S, p, histSeason(p));
+    const retireAge = SPORTS[p.sp].retire;
+    if (p.age >= retireAge && chance((p.age - retireAge + 1) * 0.3 + (p.ab < 55 ? 0.2 : 0)) && !p.fight) {
       if (p.ag === 'P') addNews(S, `🏁 ${p.n} annonce sa retraite sportive à ${p.age} ans.`, 'info', p.id);
+      else if (p.ab >= 85 && S.agency.divisions.includes(p.sp)) addNews(S, `🏁 ${SPORTS[p.sp].icon} ${p.n} prend sa retraite à ${p.age} ans.`, 'info');
       const clubLg = p.club ? S.clubs[p.club].lg : null;
       const club = p.club;
+      if (p.belts?.length) vacateBelts(S, p);
       delete S.players[p.id];
       delete S.known[p.id];
       if (clubLg) genYouth(S, clubLg, club);
+      else if (p.ind) genYouth(S, p.lg, null, p.pos);
     }
   }
-  // Remplir l'effectif des clubs
+  // Effectifs : compléter les clubs trop courts, alléger les clubs trop chargés
   const counts = {};
-  for (const p of Object.values(S.players)) if (p.club) counts[p.club] = (counts[p.club] || 0) + 1;
+  for (const p of Object.values(S.players)) if (p.club) (counts[p.club] = counts[p.club] || []).push(p);
   for (const c of Object.values(S.clubs)) {
-    const need = (leagueById[c.lg].squad || (leagueById[c.lg].sport === 'foot' ? 18 : 12)) - (counts[c.id] || 0);
-    for (let i = 0; i < need; i++) genYouth(S, c.lg, c.id);
+    const lg = leagueById[c.lg];
+    if (!sports.includes(lg.sport)) continue;
+    const squad = lg.squad || SPORTS[lg.sport].squad;
+    const sq = counts[c.id] || [];
+    for (let i = sq.length; i < squad; i++) genYouth(S, c.lg, c.id);
+    if (lg.sport !== 'auto' && sq.length > squad + 5) {
+      for (const p of sq.filter((x) => x.ag !== 'P').sort((a, b) => a.ab - b.ab).slice(0, sq.length - squad - 3)) { p.club = null; p.sal = 0; p.cEnd = 0; p.val = marketValue(p, S); }
+    }
   }
-  // Les joueurs libres sans perspective quittent le circuit professionnel
+  // Les sportifs libres sans perspective quittent le circuit professionnel
   for (const p of Object.values(S.players)) {
-    if (!p.club && !p.college && p.ag !== 'P' && !S.pitches.some((x) => x.pid === p.id) && (p.age >= 24 || p.pot < 50) && p.ab < 62) { delete S.players[p.id]; delete S.known[p.id]; }
+    if (!sports.includes(p.sp) || p.ind) continue;
+    if (!p.club && !p.college && p.ag !== 'P' && !S.pitches.some((x) => x.pid === p.id) && (p.age >= 24 || p.pot < 50) && p.ab < (p.sp === 'auto' ? 70 : 62)) { delete S.players[p.id]; delete S.known[p.id]; }
+  }
+  // Nouveaux sportifs
+  for (const sp of sports) {
+    if (sp === 'foot' || sp === 'bask') continue; // géré dans newSeason (vivier commun)
+    if (SPORTS[sp].ind) {
+      for (const lg of LEAGUES.filter((l) => l.sport === sp)) for (let i = 0; i < (lg.classes ? 4 : 6); i++) genYouth(S, lg.id, null);
+    } else if (sp === 'auto') for (let i = 0; i < 5; i++) { const p = genYouth(S, 'F2', null); p.club = null; p.sal = 0; p.cEnd = 0; }
+    if (SPORTS[sp].draft && SPORTS[sp].cy != null) for (let i = 0; i < SPORTS[sp].draft.n; i++) genCollegeProspect(S, sp);
   }
   S.pitches = S.pitches.filter((x) => S.players[x.pid]);
   S.scoutRequests = (S.scoutRequests || []).filter((r) => S.players[r.pid]);
   S.approvals = S.approvals.filter((a) => !a.data.pid || S.players[a.data.pid]);
-  for (let i = 0; i < 25; i++) genCollegeProspect(S);
+}
+function vacateBelts(S, p) {
+  const next = IND.classRanking(S, p.sp, p.pos).filter((x) => x !== p && !x.belts?.length)[0];
+  if (!next) return;
+  next.belts = [...(next.belts || []), ...p.belts];
+  if (S.agency.divisions.includes(p.sp) || next.ag === 'P') addNews(S, `${SPORTS[p.sp].icon} Ceinture${p.belts.length > 1 ? 's' : ''} ${p.belts.join(' / ')} laissée${p.belts.length > 1 ? 's' : ''} vacante${p.belts.length > 1 ? 's' : ''} par ${p.n} : ${next.n} est désigné champion.`, next.ag === 'P' ? 'good' : 'info', next.ag === 'P' ? next.id : null);
+  p.belts = [];
+}
+
+function newSeason(S) {
+  const sports = SPORT_IDS.filter((sp) => SPORTS[sp].cy == null);
+  yearEnd(S, sports, () => seasonOf(S.week) - 1);
+  for (const sp of sports) if (SPORTS[sp].draft) for (let i = 0; i < SPORTS[sp].draft.n; i++) genCollegeProspect(S, sp);
   // Nouveaux jeunes sans club (vivier)
   for (let i = 0; i < 20; i++) { const lg = pick(['AFR', 'FRA2', 'AFR', 'BAFR', 'POR']); const p = genYouth(S, lg, null); p.club = null; p.sal = 0; }
+  for (const sp of ['nfl']) for (let i = 0; i < 6; i++) { const p = genYouth(S, DEFAULT_LG[sp], null); p.club = null; p.sal = 0; }
   for (const s of staffList(S)) { s.perfYear = 0; }
-  SE.resetTables(S);
+  SE.resetTables(S, sports);
   S.offers = [];
   addNews(S, `📅 Nouvelle saison ${2026 + Math.floor(S.week / 52)}-${String(2027 + Math.floor(S.week / 52)).slice(2)} !`, 'info');
 }
+// Sports sur l'année civile (MLB, sport auto, tennis, boxe, MMA) : bascule à leur propre date
+function yearRollover(S, sp) {
+  const prevYear = SE.cyYear(sp, S.week - 1);
+  yearEnd(S, [sp], () => prevYear);
+  if (SPORTS[sp].team) SE.resetTables(S, [sp]);
+  if (sp === 'mlb') for (let i = 0; i < 6; i++) { const p = genYouth(S, 'MLB', null); p.club = null; p.sal = 0; }
+  if (S.agency.divisions.includes(sp)) addNews(S, `📅 ${SPORTS[sp].icon} Nouvelle saison ${SE.cyYear(sp, S.week)} en ${SPORTS[sp].name.toLowerCase()}.`, 'info');
+}
+
+// Résultats des Grands Prix pour les clients
+function raceNews(S, races) {
+  for (const r of races) {
+    const winner = S.players[r.order[0]?.id];
+    let mine = false;
+    r.order.forEach((x, i) => {
+      const p = S.players[x.id];
+      if (!p || p.ag !== 'P') return;
+      mine = true;
+      if (x.dnf) { addNews(S, `🏎️ ${r.race} : abandon pour ${p.n}.`, 'bad', p.id); p.sat = clamp(p.sat - 1, 0, 100); return; }
+      const pos = i + 1;
+      if (pos === 1) { p.sat = clamp(p.sat + 5, 0, 100); p.form = clamp(p.form + 2, -10, 10); S.agency.rep.auto = clamp(S.agency.rep.auto + (r.lgId === 'F1' ? 0.4 : 0.15), 0, 99); }
+      if (pos <= 10 || r.lgId === 'F1') addNews(S, `🏎️ ${r.race} : ${p.n} ${pos === 1 ? 'remporte la course ! 🥇' : pos <= 3 ? `termine sur le podium (${pos}e)` : `termine ${pos}e${pos <= 10 ? ` (${SE.RACE_POINTS[i]} pts)` : ''}`}.`, pos <= 3 ? 'good' : 'info', p.id, { msg: pos <= 3 || r.lgId === 'F1' });
+    });
+    if (!mine && r.lgId === 'F1' && winner && S.agency.divisions.includes('auto')) addNews(S, `🏎️ ${r.race} : victoire de ${winner.n} (${S.clubs[winner.club]?.name}).`, 'info');
+  }
+}
+
+// Tennis, boxe et MMA
+function individualWeek(S, wy) {
+  IND.weeklyIndividuals(S);
+  const rateOf = (p) => salaryCommissionRate(S, p, 0);
+  // Tennis
+  const res = IND.playTennisWeek(S, wy);
+  const byEv = new Map();
+  for (const r of res) {
+    if (r.p.ag === 'P') {
+      collectCommission(S, 'Commissions gains (tennis)', Math.round(r.prize * rateOf(r.p)), r.p);
+      if (r.idx === 0) { r.p.sat = clamp(r.p.sat + (r.ev.lvl === 'GS' ? 15 : 6), 0, 100); S.agency.rep.tennis = clamp(S.agency.rep.tennis + (r.ev.lvl === 'GS' ? 1.5 : r.ev.lvl === 'M' || r.ev.lvl === 'F' ? 0.5 : 0.15), 0, 99); }
+      else if (r.idx >= 5 && r.ev.lvl !== 'GS') r.p.sat = clamp(r.p.sat - 0.5, 0, 100);
+    }
+    const k = `${r.ev.name}|${r.lgId}`;
+    if (!byEv.has(k)) byEv.set(k, { ev: r.ev, lgId: r.lgId, winner: r.winner, mine: [] });
+    if (r.p.ag === 'P') byEv.get(k).mine.push(r);
+  }
+  for (const { ev, lgId, winner, mine } of byEv.values()) {
+    const big = ev.lvl === 'GS' || ev.lvl === 'F';
+    for (const r of mine) {
+      if (r.idx > 4 && !big) continue;
+      addNews(S, `🎾 ${ev.name} : ${r.p.n} ${r.idx === 0 ? 'remporte le tournoi ! 🏆' : IND.roundName(r.p, r.idx)} (${money(r.prize)} de gains, ${r.pts} pts). Classement : ${r.p.rank}e.`, r.idx <= 1 ? 'good' : r.idx >= 5 ? 'bad' : 'info', r.p.id, { msg: r.idx <= 3 || big, det: [commText(split(S, r.p, r.prize * rateOf(r.p), `Commission sur les gains (${pct(rateOf(r.p), 1)})`))] });
+    }
+    if (big && S.agency.divisions.includes('tennis') && winner.ag !== 'P') addNews(S, `🎾 ${ev.name} (${lgId === 'ATP' ? 'messieurs' : 'dames'}) : victoire de ${winner.n}.`, 'info');
+  }
+  // Combats
+  for (const sp of ['boxe', 'mma']) {
+    const { results, wantOffer } = IND.playCombatWeek(S, sp);
+    const ic = SPORTS[sp].icon;
+    for (const r of results) {
+      const mineP = [r.a, r.b].filter((p) => p?.ag === 'P');
+      if (r.cancelled) { for (const p of mineP) addNews(S, `${ic} Combat annulé pour ${p.n} : blessure${r.a === p ? ` de ${r.b?.n || 'l\'adversaire'}` : ''}.`, 'info', p.id); continue; }
+      for (const p of mineP) {
+        const e = r.earn[p.id];
+        const rate = rateOf(p);
+        collectCommission(S, 'Commissions bourses', Math.round(e * rate), p);
+        const opp = p === r.a ? r.b : r.a;
+        const won = r.w === p;
+        const draw = !r.w;
+        if (won) { p.sat = clamp(p.sat + (r.beltsWon.length ? 18 : 6), 0, 100); S.agency.rep[sp] = clamp(S.agency.rep[sp] + (r.beltsWon.length ? 2 : 0.3), 0, 99); }
+        else if (!draw) p.sat = clamp(p.sat - 3, 0, 100);
+        addNews(S, `${ic} ${r.f.ev} : ${p.n} ${draw ? `et ${opp.n} font match nul` : won ? `bat ${opp.n} par ${r.method}${r.beltsWon.length ? ` et devient champion ${r.beltsWon.join(' / ')} ! 🏆` : ''}` : `s'incline face à ${opp.n} (${r.method})${r.beltsWon.length ? ` et perd ses ceintures ${r.beltsWon.join(' / ')}` : ''}`}. Bourse : ${money(e)}. Bilan ${IND.recText(p)}.`, won ? 'good' : draw ? 'info' : 'bad', p.id,
+          { det: [commText(split(S, p, e * rate, `Commission sur la bourse${won && r.f.bonus ? ' et la prime' : ''} (${pct(rate, 1)})`))] });
+      }
+      if (!mineP.length && r.beltsWon.length && S.agency.divisions.includes(sp)) addNews(S, `${ic} ${r.w.n} bat ${r.l.n} par ${r.method} et devient champion ${r.beltsWon.join(' / ')} (${POS_LABEL[r.w.pos].toLowerCase()}).`, 'info');
+    }
+    for (const p of wantOffer) fightOffer(S, p);
+  }
+}
+// Proposition de combat pour un client (le promoteur trouve un adversaire)
+function fightOffer(S, p) {
+  if (hasApproval(S, 'fight', p.id)) return false;
+  const opp = IND.findOpponent(S, p, { wide: true });
+  if (!opp) return false;
+  const t = IND.fightTerms(S, p, opp);
+  const ic = SPORTS[p.sp].icon;
+  addApproval(S, {
+    type: 'fight', title: `${t.title ? 'Combat pour le titre' : 'Proposition de combat'} : ${p.n}`, icon: ic, sub: `${t.promoter} · ${POS_LABEL[p.pos]}`,
+    body: `${t.promoter} propose ${p.n} (${p.rank}e, ${IND.recText(p)}) contre ${opp.n} (${opp.rank}e, ${IND.recText(opp)}${opp.belts?.length ? `, champion ${opp.belts.join('/')}` : ''}) le ${fmtDate(t.w)} à ${t.venue}. Bourse : ${money(t.purse)}${t.bonus ? ` + prime de victoire ${money(t.bonus)}` : ''}.${t.title ? ` Ceinture${t.belts.length > 1 ? 's' : ''} en jeu : ${t.belts.join(' / ')}.` : ''} ${opp.ab > p.ab + 4 ? 'Adversaire redoutable.' : opp.ab < p.ab - 4 ? 'Adversaire à sa portée.' : 'Combat équilibré.'}`,
+    data: { pid: p.id, opp: opp.id, ...t }, exp: S.week + 2,
+    options: [{ k: 'accept', label: 'Accepter', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
+    def: 'accept',
+  });
+  return true;
+}
+// Le PDG demande à son agent de trouver un combat (sans PA, une fois le repos terminé)
+export function requestFight(S, pid) {
+  const p = S.players[pid];
+  if (!p || p.ag !== 'P' || !SPORTS[p.sp].combat) return 'Réservé aux combattants de l\'agence.';
+  if (p.fight) return `${p.n} a déjà un combat prévu le ${fmtDate(p.fight.w)}.`;
+  if (p.inj) return `${p.n} est blessé (${p.inj} sem.).`;
+  const rest = (p.sp === 'boxe' ? 16 : 12) - (S.week - (p.lastFight ?? -99));
+  if (rest > 0) return `${p.n} doit encore récupérer ${rest} semaine(s) depuis son dernier combat.`;
+  if (hasApproval(S, 'fight', pid)) return 'Une proposition attend déjà votre réponse dans les dossiers.';
+  return fightOffer(S, p) ? 'Un promoteur propose un combat : dossier dans Messages › À décider.' : 'Aucun adversaire disponible pour l\'instant dans sa catégorie. Réessayez dans quelques semaines.';
+}
+
 
 // Annonces du calendrier (ouvertures et fermetures) pour les sports de l'agence
 function calendarNews(S, wy) {
@@ -835,9 +1035,15 @@ function simulateMatches(S) {
     }
     for (let g = 0; g < games; g++) {
     const avail = sq.filter((p) => p.inj === 0).sort((a, b) => (b.ab + b.form * 0.4) - (a.ab + a.form * 0.4));
-    const n = sport === 'foot' ? 11 : 8;
-    const avg = sum(avail.slice(0, n), (p) => p.ab) / Math.max(1, Math.min(n, avail.length));
-    avail.slice(0, n).forEach((p) => {
+    const n = SPORTS[sport].xi;
+    let lineup = avail.slice(0, n);
+    if (sport === 'mlb') { // 9 frappeurs, un lanceur partant (rotation à 5), quelques releveurs
+      const sps = avail.filter((p) => p.pos === 'SP').slice(0, 5);
+      c.rot = ((c.rot || 0) + 1) % 5;
+      lineup = avail.filter((p) => p.pos !== 'SP' && p.pos !== 'RP').slice(0, 9).concat(sps.length ? [sps[c.rot % sps.length]] : [], avail.filter((p) => p.pos === 'RP' && chance(0.45)).slice(0, 3));
+    }
+    const avg = sum(lineup, (p) => p.ab) / Math.max(1, lineup.length);
+    lineup.forEach((p) => {
       p.st.m++;
       const rating = clamp(6.4 + (p.ab - avg) / 10 + p.form / 7 + gauss() * 0.7, 3, 10);
       p.st.r += rating;
@@ -846,10 +1052,12 @@ function simulateMatches(S) {
         const gc = { ATT: 0.42, MIL: 0.14, DEF: 0.04, GB: 0 }[p.pos] * (p.ab / 72) * (1 + p.form / 20);
         if (chance(gc)) p.st.g++;
         if (chance(gc * 0.7 + 0.04)) p.st.a++;
-      } else {
+      } else if (sport === 'nfl') nflStats(p);
+      else if (sport === 'mlb') mlbStats(p);
+      else {
         p.st.pts += Math.max(0, Math.round((p.ab - 35) / 2.4 + gauss() * 5 + p.form / 2));
       }
-      if (chance(0.012)) {
+      if (chance(sport === 'nfl' ? 0.03 : sport === 'mlb' ? 0.004 : 0.012)) {
         p.inj = chance(0.15) ? randi(10, 30) : randi(1, 6);
         if (p.ag === 'P') {
           addNews(S, `🚑 ${p.n} blessé : ${p.inj} semaine(s) d'absence.`, p.inj > 9 ? 'bad' : 'info', p.id);
@@ -858,9 +1066,32 @@ function simulateMatches(S) {
       }
     });
     // Remplaçants sans temps de jeu
-    avail.slice(n).forEach((p) => { p.lastRating = null; });
+    avail.filter((p) => !lineup.includes(p)).forEach((p) => { p.lastRating = null; });
     }
   }
+}
+
+// Statistiques : NFL (st.pts = yards, st.g = touchdowns, st.a = sacks / interceptions)
+const poisson = (l) => { let k = 0, q = 1; const L = Math.exp(-l); do { k++; q *= Math.random(); } while (q > L); return k - 1; };
+function nflStats(p) {
+  const f = Math.exp((p.ab - 70) / 25) * (1 + p.form / 25);
+  switch (p.pos) {
+    case 'QB': p.st.pts += Math.max(0, Math.round(225 * f + gauss() * 60)); p.st.g += poisson(1.6 * f); break;
+    case 'RB': p.st.pts += Math.max(0, Math.round(70 * f + gauss() * 25)); p.st.g += poisson(0.5 * f); break;
+    case 'WR': p.st.pts += Math.max(0, Math.round(58 * f + gauss() * 25)); p.st.g += poisson(0.38 * f); break;
+    case 'TE': p.st.pts += Math.max(0, Math.round(38 * f + gauss() * 18)); p.st.g += poisson(0.25 * f); break;
+    case 'DL': case 'LB': p.st.a += poisson((p.pos === 'DL' ? 0.45 : 0.3) * f); break;
+    case 'CB': case 'S': p.st.a += poisson(0.1 * f); break;
+    case 'K': p.st.pts += poisson(7.5 * f); break;
+    default: break;
+  }
+}
+// MLB : frappeurs (st.pts = coups sûrs, st.g = home runs, st.a = points produits) ; lanceurs (st.pts = retraits sur prises, st.g = victoires, st.a = sauvetages)
+function mlbStats(p) {
+  const f = Math.exp((p.ab - 70) / 30) * (1 + p.form / 30);
+  if (p.pos === 'SP') { p.st.pts += poisson(5.5 * f); if (chance(0.38 * f)) p.st.g++; return; }
+  if (p.pos === 'RP') { p.st.pts += poisson(1.1 * f); if (chance(0.12 * f)) p.st.a++; return; }
+  for (let i = 0; i < 4; i++) if (chance(0.25 * f)) { p.st.pts++; if (chance(0.13 * f)) { p.st.g++; p.st.a += 1 + poisson(0.6); } else if (chance(0.25)) p.st.a++; }
 }
 
 function progressTraining(S) {
@@ -913,14 +1144,14 @@ function runScouting(S) {
     if (!chance((0.22 + sc.a.det / 70) * penalty * (sc.mor < 30 ? 0.5 : 1))) continue;
     const sport = sc.lic.find((l) => S.agency.divisions.includes(l));
     if (!sport) continue;
-    const markets = city(S).markets;
+    const markets = BZ.allMarkets(S);
     const rep = agencyRep(S, sport);
     const pool = Object.values(S.players).filter((p) => p.sp === sport && p.ag !== 'P' && !S.pitches.some((x) => x.pid === p.id) &&
       !hasApproval(S, 'report', p.id) && (!S.known[p.id] || S.week - S.known[p.id].w > 26) && p.pot >= 48 && p.ab <= rep + 45);
     if (!pool.length) continue;
     const p = weightedPick(pool, (x) => {
       let wgt = Math.max(1, x.pot - 45) * (x.ag ? 1 : 2.2) * (x.age <= 22 ? 1.6 : 1);
-      if (x.club && markets.includes(S.clubs[x.club].lg)) wgt *= 2.5;
+      if ((x.club && markets.includes(S.clubs[x.club].lg)) || (x.ind && markets.includes(x.lg))) wgt *= 2.5;
       if (x.college) wgt *= 1.5;
       wgt *= 1 + (sc.a.det - 10) / 20 * (x.pot - x.ab) / 10;
       if (x.ab * 0.75 > rep + 30) wgt *= 0.3; // trop gros pour l'agence aujourd'hui
@@ -939,7 +1170,7 @@ function pushReport(S, p, sc, follow) {
   }
   addApproval(S, {
     type: 'report', title: `Rapport : ${p.n}`, icon: '🔭',
-    sub: `${p.age} ans · ${clubOf(S, p)?.name || (p.college ? 'Université' : 'Sans club')}`,
+    sub: `${p.age} ans · ${clubOf(S, p)?.name || (p.college ? 'Université' : p.ind ? `${POS_LABEL[p.pos] || p.pos}${p.rank ? ` · ${p.rank}e` : ''}` : 'Sans club')}`,
     body: `${sc?.n || 'Votre recruteur'} recommande ${p.n}. Niveau estimé ${k.lo}–${k.hi}, potentiel ${k.plo}–${k.phi}. Valeur ${money(p.val)}. ${p.ag ? `Sous mandat chez ${S.rivals[p.ag].name}.` : 'Sans agent.'}`,
     data: { pid: p.id, scout: sc?.id }, exp: S.week + 4,
     options: [{ k: 'pitch', label: 'Démarcher', style: 'primary' }, { k: 'follow', label: 'Suivi', style: '' }, { k: 'drop', label: 'Classer', style: 'ghost' }],
@@ -968,19 +1199,28 @@ function runPitches(S) {
 
 function pickBuyer(S, p, opts = {}) {
   const cur = clubOf(S, p);
-  const cands = Object.values(S.clubs).filter((c) => leagueById[c.lg].sport === p.sp && c.id !== p.club && c.rep >= p.ab - 10 && c.rep <= p.ab + 18);
+  const seats = p.sp === 'auto' ? autoSeats(S) : null;
+  const cands = Object.values(S.clubs).filter((c) => leagueById[c.lg].sport === p.sp && c.id !== p.club && c.rep >= p.ab - 10 && c.rep <= p.ab + 18 && (!seats || (seats[c.id] || 0) < 2));
   if (!cands.length) return null;
   return weightedPick(cands, (c) => 1 + Math.max(0, (c.rel || 0)) / 20 + (opts.up && cur && c.rep > cur.rep ? 2 : 0));
 }
 
+// Sport auto : deux baquets par écurie
+function autoSeats(S) {
+  const n = {};
+  for (const p of Object.values(S.players)) if (p.sp === 'auto' && p.club) n[p.club] = (n[p.club] || 0) + 1;
+  return n;
+}
 // ---------- Proposer un client à un club ----------
 export function offerCheck(S, p, c, pending = false) {
   if (!p || p.ag !== 'P') return 'Ce joueur n\'est pas votre client.';
+  if (p.ind) return `${SPORTS[p.sp].name} : pas de club. ${SPORTS[p.sp].combat ? 'Les combats sont proposés par les promoteurs.' : 'Il joue les tournois selon son classement.'}`;
   if (leagueById[c.lg].sport !== p.sp) return 'Mauvais sport.';
   if (p.club === c.id) return `${p.n} joue déjà à ${c.name}.`;
   if (p.college) return 'Les universitaires passent par la draft.';
   if (p.club && transferLocked(S, p)) return `${p.n} vient d'arriver dans son club : il doit y finir la saison (transférable à partir du ${unlockLabel(S, p)}).`;
-  if (p.club && p.sp === 'bask') return 'En basket, un joueur sous contrat ne change d\'équipe que par échange entre clubs : attendez la fin de son contrat.';
+  if (p.club && !SPORTS[p.sp].fees) return `En ${SPORTS[p.sp].name.toLowerCase()}, un sportif sous contrat ne change pas d'équipe sur proposition de son agent (échanges entre clubs uniquement) : attendez la fin de son contrat.`;
+  if (p.sp === 'auto' && (autoSeats(S)[c.id] || 0) >= 2) return `Les deux baquets de ${c.name} sont occupés.`;
   if (p.club && !isWindowOpen(S, p.sp)) return 'Le mercato est fermé : on ne peut proposer qu\'un joueur libre. Réessayez à l\'ouverture de la fenêtre.';
   if (!pending && (S.offers || []).some((o) => o.pid === p.id && o.club === c.id)) return 'Proposition déjà envoyée à ce club.';
   if (!pending && (S.offers || []).filter((o) => o.pid === p.id).length >= 3) return 'Trois propositions sont déjà en cours pour ce joueur.';
@@ -1057,7 +1297,7 @@ export function agentVisit(S, cid) {
 function runMarket(S) {
   runOffers(S);
   const w = S.week;
-  for (const sport of ['foot', 'bask']) {
+  for (const sport of TEAM_SPORTS) {
     const open = isWindowOpen(S, sport);
     const wy = weekOfYear(w);
     // Clients de l'agence
@@ -1118,7 +1358,7 @@ function runMarket(S) {
     // Marché IA : quelques transferts entre clubs pour faire vivre le monde
     if (open) {
       const pool = Object.values(S.players).filter((p) => p.sp === sport && p.ag !== 'P' && (p.club || !p.college));
-      for (let i = 0; i < (sport === 'foot' ? 10 : 5); i++) {
+      for (let i = 0; i < (sport === 'foot' ? 10 : sport === 'auto' ? 0 : 4); i++) {
         const p = pick(pool);
         if (!p || transferLocked(S, p)) continue;
         const buyer = pickBuyer(S, p);
@@ -1146,7 +1386,7 @@ function runContracts(S) {
           const sal = Math.round(Math.max(p.sal, expectedSalary(p, c.lg) * rand(0.9, 1.15)) / 1000) * 1000;
           const years = p.age > 31 ? 1 : randi(2, 4);
           if (S.agency.thresholds.renewAuto && sal >= p.sal) {
-            p.sal = sal; p.cEnd = w + years * 52; addNews(S, `📝 Délégation : ${p.n} prolonge avec ${c.name} (${money(sal)}/an).`, 'good', p.id);
+            p.sal = sal; p.cEnd = contractEnd(S, p, years); addNews(S, `📝 Délégation : ${p.n} prolonge avec ${c.name} (${money(sal)}/an).`, 'good', p.id);
           } else addApproval(S, {
             type: 'renewal', title: `Prolongation : ${p.n}`, icon: '📝', sub: c.name,
             body: `${c.name} propose de prolonger ${p.n} de ${years} an(s) à ${money(sal)}/an (actuel ${money(p.sal)}). Contrat actuel jusqu'au ${fmtDate(p.cEnd)}.`,
@@ -1160,7 +1400,7 @@ function runContracts(S) {
     if (left <= 0) {
       // Fin de contrat
       const keep = p.ag !== 'P' && chance(0.55) && p.age < 33;
-      if (keep) { p.cEnd = w + randi(1, 4) * 52; continue; }
+      if (keep) { p.cEnd = contractEnd(S, p, randi(1, 4)); continue; }
       const c = clubOf(S, p);
       if (p.ag === 'P') addNews(S, `🆓 ${p.n} arrive en fin de contrat avec ${c.name} : il est libre.`, 'info', p.id);
       p.club = null; p.sal = 0; p.noRenew = false;
@@ -1169,19 +1409,28 @@ function runContracts(S) {
   }
 }
 
-function runDraft(S) {
-  const prospects = Object.values(S.players).filter((p) => p.college).sort((a, b) => (b.ab * 0.6 + b.pot * 0.4) - (a.ab * 0.6 + a.pot * 0.4)).slice(0, 32);
-  const teams = shuffle(Object.values(S.clubs).filter((c) => c.lg === 'LPA'));
+const DRAFT = {
+  bask: { icon: '🏀', name: 'La draft NBA', years: 4, sal: (i) => 10500000 * Math.pow(0.93, i) + 1100000, age: 22 },
+  nfl: { icon: '🏈', name: 'La draft NFL', years: 4, sal: (i) => 9000000 * Math.pow(0.94, i) + 900000, age: 23 },
+  mlb: { icon: '⚾', name: 'La draft MLB', years: 3, sal: (i) => 4500000 * Math.pow(0.9, i) + 760000, age: 22 },
+};
+function runDraft(S, sport = 'bask') {
+  const D = DRAFT[sport]; const cfg = SPORTS[sport].draft;
+  if (!D || !cfg) return;
+  const prospects = Object.values(S.players).filter((p) => p.college && p.sp === sport).sort((a, b) => (b.ab * 0.6 + b.pot * 0.4) - (a.ab * 0.6 + a.pot * 0.4)).slice(0, cfg.n);
+  const teams = SE.standings(S, cfg.lg).map((x) => S.clubs[x.id]).reverse(); // les derniers choisissent en premier
+  const order = teams.length ? teams : shuffle(Object.values(S.clubs).filter((c) => c.lg === cfg.lg));
+  if (!order.length) return;
   prospects.forEach((p, i) => {
-    const team = teams[i % teams.length];
-    const sal = Math.round((10500000 * Math.pow(0.93, i) + 1100000) / 1000) * 1000;
-    doTransfer(S, p, team.id, 0, sal, 4);
+    const team = order[i % order.length];
+    const sal = Math.round(D.sal(i) / 1000) * 1000;
+    doTransfer(S, p, team.id, 0, sal, D.years);
     p.college = false;
-    if (p.ag === 'P') { addNews(S, `🏀 DRAFT : ${p.n} est sélectionné en ${i + 1}${i ? 'e' : 're'} position par ${team.name} ! Contrat rookie de ${money(sal)}/an.`, 'good', p.id); S.agency.rep.bask = clamp(S.agency.rep.bask + (32 - i) / 10, 0, 99); }
+    if (p.ag === 'P') { addNews(S, `${D.icon} DRAFT : ${p.n} est sélectionné en ${i + 1}${i ? 'e' : 're'} position par ${team.name} ! Contrat rookie de ${money(sal)}/an.`, 'good', p.id); S.agency.rep[sport] = clamp(S.agency.rep[sport] + (cfg.n - i) / 10, 0, 99); }
   });
-  addNews(S, `🏀 La draft NBA a eu lieu : ${prospects[0]?.n} est le premier choix.`, 'info');
+  if (prospects.length && (S.agency.divisions.includes(sport))) addNews(S, `${D.icon} ${D.name} a eu lieu : ${prospects[0].n} est le premier choix (${S.clubs[prospects[0].club]?.name}).`, 'info');
   // Les non-draftés quittent l'université
-  for (const p of Object.values(S.players)) if (p.college && p.age >= 22) p.college = false;
+  for (const p of Object.values(S.players)) if (p.college && p.sp === sport && p.age >= D.age) p.college = false;
 }
 
 function runRandomEvents(S) {
@@ -1242,10 +1491,11 @@ function runRandomEvents(S) {
   const revenue = last12Revenue(S);
   if (revenue > 5e6 && chance(0.004)) {
     const amount = Math.round(revenue * rand(2.5, 4) / 1e5) * 1e5;
-    const buyer = Object.values(S.rivals).sort((a, b) => b.rep.foot + b.rep.bask - a.rep.foot - a.rep.bask)[0];
+    const tot = (r) => sum(SPORT_IDS, (sp) => r.rep[sp] || 0);
+    const buyer = Object.values(S.rivals).sort((a, b) => tot(b) - tot(a))[0];
     addApproval(S, {
       type: 'offer', title: 'Offre de rachat', icon: '🏦', sub: buyer.name,
-      body: `${buyer.name} veut racheter l'agence pour ${money(amount)}. Accepter met fin à la partie.`,
+      body: `${buyer.name} veut racheter l'agence pour ${money(amount)}.${S.agency.owner < 1 ? ` Votre part (${pct(S.agency.owner)}) : ${money(amount * S.agency.owner)}.` : ''} Accepter met fin à la partie.`,
       data: { amount }, exp: S.week + 2,
       options: [{ k: 'refuse', label: 'Refuser', style: 'primary' }, { k: 'sell', label: 'Vendre', style: 'ghost' }],
       def: 'refuse',
@@ -1269,6 +1519,8 @@ function expireApprovals(S) {
   }
 }
 
+// Notoriété : bonus selon la ligue (sponsoring)
+const FAME_BONUS = { ATP: 6, WTA: 6, F1: 8, NFL: 3, MLB: 1, BOX: 3, MMA: 1 };
 // ---------- Mensuel ----------
 function monthly(S, mk) {
   const c = city(S);
@@ -1295,21 +1547,25 @@ function monthly(S, mk) {
   }
   // Dépenses
   add('out', 'Salaires du staff', sum(staffList(S), (s) => s.sal));
-  add('out', 'Loyer', Math.round(office(S).rent * c.rent));
+  if (!S.agency.owned) add('out', 'Loyer', Math.round(office(S).rent * c.rent));
   add('out', 'Bases de données', 400 * S.agency.divisions.length + 150 * staffList(S, 'scout').length);
   add('out', 'Déplacements', Math.round(sum(staffList(S), (s) => (s.role === 'agent' || s.role === 'scout' ? 700 : 0)) * (0.6 + c.salary * 0.4)));
   add('out', 'Salaire du PDG', S.boss.salary);
   S.boss.cash += Math.round(S.boss.salary * 0.72);
+  // Entreprise : emprunts, bureaux régionaux, immeuble, conseil d'administration
+  BZ.monthlyBusiness(S, add, (t, ty) => addNews(S, t, ty, null, { msg: true }), k);
   // Impôt sur le bénéfice du mois
   const inc = sum(Object.values(L.in)); const out = sum(Object.values(L.out));
   if (inc - out > 0) add('out', 'Impôts', Math.round((inc - out) * c.tax));
 
   // Progression des joueurs
+  const AGE_SHIFT = { auto: 4, boxe: 2, mma: 2, mlb: 2, nfl: -1 };
   for (const p of Object.values(S.players)) {
     let d = 0;
-    if (p.age <= 23) d = (p.pot - p.ab) * rand(0.015, 0.07) * (p.st.m > 2 || !inSeason(S.clubs[p.club]?.lg || 'ENG', S.week) ? 1.2 : 0.6);
-    else if (p.age <= 28) d = (p.pot - p.ab) * rand(0, 0.05) + gauss() * 0.15;
-    else if (p.age <= 31) d = -rand(0, 0.25);
+    const age = p.age - (AGE_SHIFT[p.sp] || 0);
+    if (age <= 23 && p.age <= 23) d = (p.pot - p.ab) * rand(0.015, 0.07) * (p.st.m > 2 || !inSeason(S.clubs[p.club]?.lg || 'ENG', S.week) ? 1.2 : 0.6);
+    else if (age <= 28) d = (p.pot - p.ab) * rand(0, 0.05) + gauss() * 0.15;
+    else if (age <= 31) d = -rand(0, 0.25);
     else d = -rand(0.15, 0.7);
     p.abf = (p.abf || 0) + d;
     const step = Math.trunc(p.abf);
@@ -1325,8 +1581,11 @@ function monthly(S, mk) {
     if (ag) target += (ag.a.rel - 10) * 1.5 - Math.max(0, agentClients(S, ag.id).length - agentCapacity(ag)) * 4;
     else target -= 20;
     if (p.club && inSeason(S.clubs[p.club].lg, S.week)) target += (p.st.m > 3 ? 6 : -8);
-    if (!p.club) target -= 12;
-    if (p.goal === 'money' && p.sal < expectedSalary(p, p.club ? S.clubs[p.club].lg : 'FRA2') * 0.85) target -= 8;
+    if (p.ind) {
+      if (SPORTS[p.sp].combat) target += S.week - (p.lastFight ?? -99) < 20 || p.fight ? 4 : -8;
+      else target += p.rank <= 20 ? 6 : p.rank <= 60 ? 2 : -3;
+    } else if (!p.club) target -= 12;
+    if (!p.ind && p.goal === 'money' && p.sal < expectedSalary(p, p.club ? S.clubs[p.club].lg : DEFAULT_LG[p.sp]) * 0.85) target -= 8;
     if (p.goal === 'bigclub' && p.club && S.clubs[p.club].rep < p.ab - 5) target -= 8;
     if (p.spons.length) target += 5;
     if (p.metBoss && S.week - p.metBoss < 12) target += 5;
@@ -1349,9 +1608,10 @@ function monthly(S, mk) {
     }
     // Sponsoring
     const lg = leagueOf(S, p);
-    const fame = p.ab + p.form * 0.8 + (lg ? lg.wealth * 4 : 0) + (p.sp === 'bask' && lg?.id === 'LPA' ? 6 : 0) + agencyRep(S, p.sp) / 12;
+    const fame = p.ab + p.form * 0.8 + (lg ? lg.wealth * 4 : 0) + (p.sp === 'bask' && lg?.id === 'LPA' ? 6 : 0) + (FAME_BONUS[lg?.id] || 0) + (p.belts?.length ? 5 : 0) + (p.ind && p.rank <= 10 ? 4 : 0) + agencyRep(S, p.sp) / 12;
     p.fame = fame;
-    if (fame > 64 && p.spons.length < 3 && chance((fame - 60) / 110) && !hasApproval(S, 'sponsor', p.id)) {
+    const media = S.agency.holders?.some((h) => h.type === 'media') ? 1.3 : 1;
+    if (fame > 64 && p.spons.length < 3 && chance((fame - 60) / 110 * media) && !hasApproval(S, 'sponsor', p.id)) {
       const amt = Math.round(15000 * Math.exp((fame - 64) / 6.5) * rand(0.7, 1.3) / 1000) * 1000;
       const brand = pick(BRANDS.filter((b) => !p.spons.some((s) => s.brand === b)));
       const years = randi(1, 3);
@@ -1402,7 +1662,7 @@ function monthly(S, mk) {
   if (load > 1.05) addNews(S, '🗂️ Surcharge administrative : il manque des secrétaires. Les rapports arrivent en retard et le moral baisse.', 'bad');
 
   // Réputation : convergence vers la qualité réelle du portefeuille
-  for (const sp of ['foot', 'bask']) {
+  for (const sp of SPORT_IDS) {
     const cl = clients(S, sp).sort((a, b) => b.ab - a.ab);
     if (!S.agency.divisions.includes(sp) && !cl.length) continue;
     const top = cl.slice(0, 5);
@@ -1415,7 +1675,7 @@ function monthly(S, mk) {
   const free = Object.values(S.players).filter((p) => !p.ag && p.ab > 45);
   for (const r of Object.values(S.rivals)) {
     if (chance(0.5 * r.aggr)) { const p = pick(free); if (p && !S.pitches.some((x) => x.pid === p.id)) p.ag = r.id; }
-    for (const sp of ['foot', 'bask']) r.rep[sp] = clamp(r.rep[sp] + gauss() * 0.4, 5, 99);
+    for (const sp of SPORT_IDS) r.rep[sp] = clamp((r.rep[sp] || 5) + gauss() * 0.4, 5, 99);
   }
   // Patrimoine du boss
   monthlyMarkets(S);
@@ -1436,7 +1696,8 @@ export function last12Revenue(S) {
 
 function estRevenue(S, list) {
   const growth = 1 + Math.max(0, S.week) / 52 * 0.08; // les grandes agences grandissent aussi
-  return growth * sum(list, (p) => (p.sal || 0) * (p.sp === 'foot' ? (p.sal > 200000 ? 0.03 : 0.05) : 0.04) + (p.sp === 'foot' ? p.val * 0.012 : 0) + (p.fame > 64 ? 15000 * Math.exp((p.fame - 64) / 6.5) * 0.15 : 0));
+  return growth * sum(list, (p) => (p.sal || 0) * (p.sp === 'foot' ? (p.sal > 200000 ? 0.03 : 0.05) : COMMISSION_RULES[p.sp].salaryDefault) + (p.sp === 'foot' ? p.val * 0.012 : 0)
+    + (p.ind ? expectedEarnings(p) * COMMISSION_RULES[p.sp].salaryDefault : 0) + (p.fame > 64 ? 15000 * Math.exp((p.fame - 64) / 6.5) * 0.15 : 0));
 }
 
 export function computeRankings(S) {
@@ -1444,17 +1705,16 @@ export function computeRankings(S) {
   for (const r of Object.values(S.rivals)) groups[r.id] = [];
   for (const p of Object.values(S.players)) if (p.ag && groups[p.ag]) groups[p.ag].push(p);
   const top100 = {};
-  for (const sp of ['foot', 'bask']) {
-    Object.values(S.players).filter((p) => p.sp === sp).sort((a, b) => b.ab - a.ab).slice(0, sp === 'foot' ? 100 : 50).forEach((p) => { top100[p.id] = true; });
+  for (const sp of SPORT_IDS) {
+    Object.values(S.players).filter((p) => p.sp === sp).sort((a, b) => b.ab - a.ab).slice(0, { foot: 100, bask: 50, nfl: 50, mlb: 40, auto: 10, tennis: 20, boxe: 15, mma: 15 }[sp]).forEach((p) => { top100[p.id] = true; });
   }
   const ourRev = last12Revenue(S);
   const rows = Object.entries(groups).map(([id, list]) => {
     const name = id === 'P' ? S.agency.name : S.rivals[id].name;
     const rev = id === 'P' ? ourRev : estRevenue(S, list);
     const aum = sum(list, (p) => (p.sal || 0) * Math.max(0, (p.cEnd - S.week) / 52) + sum(p.spons || [], (s) => s.amt));
-    const revFoot = id === 'P' ? estRevenue(S, list.filter((p) => p.sp === 'foot')) : estRevenue(S, list.filter((p) => p.sp === 'foot'));
-    const revBask = estRevenue(S, list.filter((p) => p.sp === 'bask'));
-    return { id, name, rev, aum, clients: list.length, stars: list.filter((p) => top100[p.id]).length, revFoot, revBask, me: id === 'P' };
+    const bySp = Object.fromEntries(SPORT_IDS.map((sp) => [sp, estRevenue(S, list.filter((p) => p.sp === sp))]));
+    return { id, name, rev, aum, clients: list.length, stars: list.filter((p) => top100[p.id]).length, bySp, revFoot: bySp.foot, revBask: bySp.bask, me: id === 'P' };
   });
   const rank = (key) => rows.slice().sort((a, b) => b[key] - a[key]);
   // Agent de l'année
@@ -1462,6 +1722,7 @@ export function computeRankings(S) {
   const others = Object.values(S.rivals).slice(0, 15).map((r) => ({ name: r.agentStar || (r.agentStar = `${pick(['M.', 'J.', 'A.', 'K.', 'S.'])} ${pick(['Okoro', 'Lambert', 'Ricci', 'Mendes', 'Walker', 'Diallo', 'Novak'])}`), agency: r.name, v: estRevenue(S, groups[r.id]) * 0.25 }));
   return {
     rev: rank('rev'), aum: rank('aum'), clients: rank('clients'), stars: rank('stars'), revFoot: rank('revFoot'), revBask: rank('revBask'),
+    sport: Object.fromEntries(SPORT_IDS.map((sp) => [sp, rows.slice().sort((a, b) => b.bySp[sp] - a.bySp[sp])])),
     agents: ours.concat(others).sort((a, b) => b.v - a.v),
   };
 }
