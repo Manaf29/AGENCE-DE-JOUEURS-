@@ -2,15 +2,17 @@
 // directeurs marketing / finance / RH, responsables de bureau régional), délégation des décisions,
 // objectifs, rapports, contrats du staff (CDD, CDI, stage), promotions et formations,
 // réunion annuelle au siège, comptabilité par division (holding + divisions).
-import { SPORTS, SPORT_IDS, ROLES, CITIES, POSTS, DELEG_LEVELS, DIV_GOALS, VISIONS, MKT_FOCUS, COURSES } from './data.js';
+import { SPORTS, SPORT_IDS, ROLES, CITIES, POSTS, DECISIONS, DIV_GOALS, VISIONS, MKT_FOCUS, COURSES, COMMISSION_RULES } from './data.js';
 import { money, pct, clamp, chance, rand, randi, gauss, sum, monthKey, fmtDate, seasonOf, fmtMonthKey } from './util.js';
-import { staffSkill, staffSalary, expectedSalary, leagueById, DEFAULT_LG } from './world.js';
+import { staffSkill, staffSalary, expectedSalary, expectedEarnings, fightPurse, marketValue, leagueById, DEFAULT_LG } from './world.js';
 import * as E from './engine.js';
 
 const ensure = (S) => {
   S.org = S.org || {};
   const o = S.org;
-  o.deleg = o.deleg || {};
+  o.auth = o.auth || {};
+  o.val = o.val || {};
+  delete o.deleg;
   o.goal = o.goal || {};
   o.reports = o.reports || [];
   o.dec = o.dec || {};
@@ -102,7 +104,7 @@ export function onHire(S, s) {
   if (s.ct.len) { s.ct.end = S.week + s.ct.len; delete s.ct.len; }
   if (!ROLES[s.role]?.exec) return;
   const vacant = allPosts(S).filter((p) => POSTS[postKind(p)].role === s.role && !holder(S, p) && !Object.values(S.staff).some((x) => x.post === p));
-  const pick1 = vacant.find((p) => postKind(p) !== 'div' || s.lic.includes(postArg(p))) || null;
+  const pick1 = vacant.find((p) => postKind(p) !== 'div' || s.lic.includes(postArg(p))) || vacant[0] || null;
   if (pick1) { s.post = pick1; if (postKind(pick1) === 'div' && !s.lic.includes(postArg(pick1))) s.lic.push(postArg(pick1)); }
 }
 // Promotion de grade (junior → confirmé → senior)
@@ -303,7 +305,7 @@ export function satBonus(S, p) {
   return b;
 }
 export function sponsorFactor(S, p) {
-  let f = 1;
+  let f = headOf(S, p.sp) ? 1.2 + skillF(headOf(S, p.sp)) * 0.2 : 1; // le réseau du directeur auprès des marques
   if (goalOf(S, p.sp) === 'sponsor') f *= 1.4;
   if (S.org?.mkt?.focus === 'sponsors') f *= 1 + Math.min(0.8, mktPower(S) * 0.4);
   return f;
@@ -312,137 +314,290 @@ export function poachFactor(S, p) { return (goalOf(S, p.sp) === 'retain' ? 0.5 :
 export function moraleBonus(S) { const d = holder(S, 'drh'); return d ? 3 + skillF(d) * 6 : 0; }
 export function quitFactor(S) { return holder(S, 'drh') ? 0.5 : 1; }
 export function raiseFactor(S) { return vision(S) === 'rentabilite' ? 0.6 : 1; }
-export function costFactor(S, sp) { return (vision(S) === 'rentabilite' ? 0.85 : 1) * (sp && goalOf(S, sp) === 'profit' ? 0.7 : 1); }
-export function taxFactor(S) { const c = holder(S, 'cfo'); return c ? 1 - (0.04 + skillF(c) * 0.1) : 1; }
+export function costFactor(S, sp) { return (vision(S) === 'rentabilite' ? 0.85 : 1) * (sp && goalOf(S, sp) === 'profit' ? 0.7 : 1) * (holder(S, 'cfo') ? 0.9 : 1); }
+export function taxFactor(S) { const c = holder(S, 'cfo'); return c ? 1 - (0.08 + skillF(c) * 0.12) : 1; }
 export function loanRateBonus(S) { const c = holder(S, 'cfo'); return c ? -0.004 - skillF(c) * 0.004 : 0; }
 export function branchRep(S, city) { const m = holder(S, `br:${city}`); return 3 + (m ? 2 + skillF(m) * 3 : 0) + (vision(S) === 'international' ? 2 : 0); }
 export function energyRelief(S) { const c = coo(S); return c ? 0.3 + skillF(c) * 0.4 : 0; }
 export function candidateBonus(S) { const d = holder(S, 'drh'); return d ? 1 + Math.round(skillF(d) * 2) : 0; }
 
 // ---------- Délégation ----------
-const LEVEL1 = new Set(['report', 'sponsor', 'renewal', 'contract', 'mandate', 'fight', 'conflict']);
-const LEVEL2 = new Set(['transfer', 'poach', 'scandal']);
-// Qui traite un dossier ? { s, level, who }
+// Chaque dossier passe d'abord par le directeur concerné : il l'analyse, négocie si c'est possible,
+// puis soit il décide seul (si vous l'y avez autorisé pour ce type de dossier), soit il vous le
+// transmet avec son analyse et sa recommandation. Vous gardez toujours la décision finale.
+export const authKeyOf = (who) => (who === 'drh' ? 'rh' : who === 'coo' ? 'coo' : postArg(who));
+export function canDecide(S, key, type) {
+  const v = S.org?.auth?.[key]?.[type];
+  return v ?? DECISIONS[type]?.def ?? false;
+}
+export function setAuth(S, key, type, on) { const o = ensure(S); (o.auth[key] = o.auth[key] || {})[type] = on; }
+// Qui traite un dossier ? { s, who }
 function deciderFor(S, a) {
-  const o = ensure(S);
-  if (a.direct) return null;
-  if (a.type === 'raise' || a.type === 'staffct') { const d = holder(S, 'drh'); return d ? { s: d, level: o.deleg.rh ?? 1, who: 'drh' } : null; }
-  if (a.type === 'inquiry') { const c = coo(S); return c && (o.deleg.coo ?? 1) >= 2 ? { s: c, level: 2, who: 'coo' } : null; }
-  if (a.type === 'offer') return null;
+  if (a.type === 'raise' || a.type === 'staffct') { const d = holder(S, 'drh'); return d ? { s: d, who: 'drh' } : null; }
+  if (a.type === 'inquiry') { const c = coo(S); return c ? { s: c, who: 'coo' } : null; }
+  if (!DECISIONS[a.type]) return null; // décisions stratégiques (rachat de l'agence…) : toujours le PDG
   const p = S.players[a.data.pid];
   const sp = p?.sp || (a.data.s1 && S.staff[a.data.s1]?.lic?.[0]);
   if (!sp) return null;
   const h = headOf(S, sp);
-  if (h) return { s: h, level: o.deleg[sp] ?? 1, who: `div:${sp}` };
+  if (h) return { s: h, who: `div:${sp}` };
   const c = coo(S);
-  if (c) return { s: c, level: o.deleg.coo ?? 1, who: 'coo' };
+  if (c) return { s: c, who: 'coo' };
   return null;
 }
-function inScope(a, level) {
-  if (a.type === 'raise' || a.type === 'staffct') return level >= 1;
-  if (a.type === 'inquiry') return level >= 2;
-  if (a.type === 'fight' && a.data.title) return level >= 2;
-  if (a.type === 'mandate' && a.data.refuses) return level >= 2;
-  if (LEVEL1.has(a.type)) return level >= 1;
-  if (LEVEL2.has(a.type)) return level >= 2;
-  return false;
+
+// Valeur apportée par chaque directeur (par mois) : négociations, signatures, économies
+export function credit(S, who, amt, what) {
+  if (!who || !amt) return;
+  const o = ensure(S);
+  const k = monthKey(S.week);
+  const V = (o.val[who] = o.val[who] || {});
+  const M = (V[k] = V[k] || { tot: 0, items: {} });
+  M.tot += amt; M.items[what] = (M.items[what] || 0) + amt;
+  for (const kk of Object.keys(V)) if (k - Number(kk) > 24) delete V[kk];
 }
-// Choix du directeur pour un dossier (selon sa compétence et l'objectif de la division)
-function decide(S, a, s) {
+export function valueOf(S, who, months = 12) {
+  const V = S.org?.val?.[who] || {}; const cur = monthKey(S.week);
+  return sum(Object.entries(V).filter(([k]) => cur - Number(k) < months), ([, m]) => m.tot);
+}
+
+// ----- Analyse d'un dossier -----
+const cut = (S, p) => 1 - (E.agentOf(S, p)?.share || 0);
+const rate = (S, p, sal) => E.salaryCommissionRate(S, p, sal);
+const leagueOfP = (S, p) => (p.club ? S.clubs[p.club]?.lg : p.lg || DEFAULT_LG[p.sp]);
+function resaleOf(S, p, mid) {
+  if (p.sp !== 'foot' || p.age > 25) return 0;
+  const peak = marketValue({ ...p, ab: Math.round(Math.max(p.ab, mid)), age: Math.min(27, p.age + 4) }, S);
+  return Math.max(0, peak) * S.agency.comm.footTransfer;
+}
+// Gain de l'agence entre deux versions d'un dossier (pour mesurer ce que rapporte une négociation)
+function agencyValue(S, a, d) {
+  const p = S.players[a.data.pid]; if (!p) return 0;
+  const c = cut(S, p);
+  const years = d.years || a.data.years || 1;
+  switch (a.type) {
+    case 'transfer': return ((p.sp === 'foot' ? (d.fee || 0) * S.agency.comm.footTransfer : 0) + (d.sal || 0) * rate(S, p, d.sal) * years) * c;
+    case 'contract': case 'renewal': return (d.sal || 0) * rate(S, p, d.sal) * years * c;
+    case 'sponsor': return (d.amt || 0) * S.agency.comm.sponsor * years * c;
+    case 'fight': return (d.purse || 0) * rate(S, p, 0) * c;
+    default: return 0;
+  }
+}
+function analyze(S, a, s) {
   const sk = staffSkill(s);
   const noise = () => gauss() * (20 - sk) / 5;
   const p = S.players[a.data.pid];
-  const sp = p?.sp;
-  const goal = sp ? goalOf(S, sp) : 'balanced';
-  const negoOK = sk + (goal === 'profit' ? 3 : 0) >= 11;
+  const L = []; let k = a.def; let verdict = '';
+  const yrs = (n) => `${n} an${n > 1 ? 's' : ''}`;
   switch (a.type) {
     case 'report': {
-      const k = S.known[p.id]; if (!k) return 'drop';
-      const mid = (k.plo + k.phi) / 2;
-      let thr = clamp(E.agencyRep(S, sp) * 0.4 + 40, 50, 74);
-      if (goal === 'growth') thr -= 3;
-      if (goal === 'youth' && p.age <= 21) thr -= 6;
-      const agents = E.staffList(S, 'agent').filter((x) => x.lic.includes(sp) && S.pitches.filter((y) => y.agent === x.id).length < 3);
-      if (!agents.length) return 'drop';
-      return mid + noise() >= thr ? 'pitch' : 'drop';
+      const kn = S.known[p.id];
+      const mid = kn ? (kn.lo + kn.hi) / 2 : p.ab; const pmid = kn ? (kn.plo + kn.phi) / 2 : p.pot;
+      const lg = leagueOfP(S, p);
+      const Y = COMMISSION_RULES[p.sp].mandateMaxYears;
+      const salE = SPORTS[p.sp].ind ? expectedEarnings({ ...p, ab: Math.round(mid) }) : expectedSalary({ ...p, ab: Math.round(mid) }, lg);
+      const retainer = p.sp === 'auto' && lg !== 'F1' ? 12 * clamp(2600 + (mid - 60) * 160, 2200, 6000) : 0;
+      const ann = (salE * rate(S, p, salE) + retainer) * 0.65;
+      const ag = E.staffList(S, 'agent').filter((x) => x.lic.includes(p.sp) && S.pitches.filter((y) => y.agent === x.id).length < 3)
+        .sort((x, y) => (E.agentClients(S, x.id).length / E.agentCapacity(x)) - (E.agentClients(S, y.id).length / E.agentCapacity(y)))[0];
+      const ch = ag ? E.pitchChance(S, { pid: p.id, agent: ag.id }) : 0;
+      const resale = resaleOf(S, p, pmid) * 0.65;
+      const ev = ch * (ann * Y + resale);
+      L.push(`Niveau ${kn ? `${kn.lo}-${kn.hi}` : '?'}, potentiel ${kn ? `${kn.plo}-${kn.phi}` : '?'} à ${p.age} ans · valeur ${money(p.val)}.`);
+      L.push(`${SPORTS[p.sp].ind ? 'Gains attendus' : 'Salaire attendu'} ~${money(salE)}/an → commission agence ~${money(ann)}/an, ~${money(ann * Y)} sur ${yrs(Y)} de mandat.`);
+      if (resale > 1000) L.push(`Revente : à son pic, sa valeur pourrait rapporter ~${money(resale)} de commission de transfert.`);
+      L.push(ag ? `Chance de signature avec ${ag.n} : ${Math.round(ch * 100)} % (${E.agentClients(S, ag.id).length}/${E.agentCapacity(ag)} clients).` : 'Aucun agent disponible pour le démarcher.');
+      const thr = clamp(E.agencyRep(S, p.sp) * 0.4 + 40, 50, 74) - (goalOf(S, p.sp) === 'growth' ? 3 : 0) - (goalOf(S, p.sp) === 'youth' && p.age <= 21 ? 6 : 0);
+      const room = ag && E.agentClients(S, ag.id).length < E.agentCapacity(ag);
+      const good = room && (pmid + noise() >= thr || ev + noise() * 1000 >= 6000);
+      k = good ? 'pitch' : 'drop';
+      verdict = good ? `rentable sur la durée (espérance ~${money(ev)})` : !ag ? 'pas d\'agent libre' : !room ? 'nos agents sont pleins : il faut recruter' : `pas assez rentable pour nous (espérance ~${money(ev)})`;
+      break;
     }
-    case 'sponsor': return negoOK && chance(0.6) ? 'nego' : 'accept';
     case 'contract': case 'renewal': {
-      const lg = a.data.club ? S.clubs[a.data.club]?.lg : p.club ? S.clubs[p.club]?.lg : DEFAULT_LG[sp];
+      const lg = a.data.club ? S.clubs[a.data.club]?.lg : leagueOfP(S, p);
       const exp = expectedSalary(p, lg);
-      if (a.type === 'renewal' && a.data.sal < p.sal * 0.85 && p.ab >= 55) return 'refuse';
-      return a.data.sal < exp * (0.95 + noise() / 40) && negoOK ? 'nego' : 'accept';
+      const v = agencyValue(S, a, a.data);
+      L.push(`Offre : ${money(a.data.sal)}/an sur ${yrs(a.data.years)} · marché pour son profil ~${money(exp)}/an.`);
+      if (a.type === 'renewal') L.push(`Salaire actuel ${money(p.sal)}/an (${a.data.sal >= p.sal ? '+' : ''}${Math.round((a.data.sal / Math.max(1, p.sal) - 1) * 100)} %).`);
+      L.push(`Pour l'agence : ~${money(v / Math.max(1, a.data.years))}/an, ${money(v)} sur le contrat.`);
+      if (a.type === 'contract' && a.data.club) L.push(`${S.clubs[a.data.club].name} : niveau ${Math.round(S.clubs[a.data.club].rep)} pour un joueur à ${p.ab}.`);
+      const bad = a.type === 'renewal' ? a.data.sal < p.sal * 0.88 && p.ab >= 55 : a.data.sal < exp * 0.6;
+      k = bad ? 'refuse' : 'accept';
+      verdict = bad ? 'offre trop basse' : a.data.sal >= exp * (0.95 + noise() / 40) ? 'bonne offre' : 'offre correcte';
+      break;
     }
-    case 'transfer': return a.data.fee >= p.val * (0.95 + noise() / 40) || !negoOK ? 'accept' : 'nego';
-    case 'mandate': return 'renew';
-    case 'fight': return negoOK && chance(0.5) ? 'nego' : 'accept';
-    case 'conflict': { const s1 = S.staff[a.data.s1]; const s2 = S.staff[a.data.s2]; return staffSkill(s1 || {}) + noise() >= staffSkill(s2 || {}) ? 'a' : 'b'; }
-    case 'poach': return p.ab >= 60 || p.val > 1e6 ? 'counter' : 'let';
-    case 'scandal': return p.ab >= 60 || p.spons.length ? 'crisis' : 'silence';
-    case 'raise': { const st = S.staff[a.data.sid]; if (!st) return 'refuse'; const worth = (st.perfYear || 0) * (1 - st.share) > st.sal * 24; return worth ? (st.share < 0.45 ? 'share' : 'salary') : (st.mor < 40 && st.a.loy < 10 ? 'salary' : 'refuse'); }
+    case 'transfer': {
+      const want = E.playerWantsMove(S, p, S.clubs[a.data.buyer], a.data.sal);
+      const v = agencyValue(S, a, a.data);
+      L.push(`Indemnité ${money(a.data.fee)} pour une valeur de ${money(p.val)} (${Math.round(a.data.fee / Math.max(1, p.val) * 100)} %).`);
+      L.push(`Salaire ${money(p.sal)} → ${money(a.data.sal)}/an sur ${yrs(a.data.years)}.`);
+      L.push(`Pour l'agence : ~${money(v)} (commission de transfert et salaires).`);
+      L.push(`Le joueur ${want > 0.5 ? 'veut y aller' : want < -0.6 ? 'ne veut pas y aller' : 'est partagé'}.`);
+      const ok = want > -0.6 && (a.data.fee >= p.val * (0.8 + noise() / 40) || want > 0.5) && a.data.sal >= p.sal * 0.95;
+      k = ok ? 'accept' : 'refuse';
+      verdict = ok ? 'bonne opération' : 'à refuser en l\'état';
+      break;
+    }
+    case 'sponsor': {
+      const fair = 15000 * Math.exp(((p.fame || 64) - 64) / 6.5);
+      L.push(`${money(a.data.amt)}/an sur ${yrs(a.data.years)} · prix du marché pour sa notoriété ~${money(fair)}/an.`);
+      L.push(`Pour l'agence : ${money(agencyValue(S, a, a.data))} sur la durée, sans frais.`);
+      k = 'accept'; verdict = a.data.amt >= fair ? 'au-dessus du marché' : 'argent facile, à signer';
+      break;
+    }
+    case 'fight': {
+      const o = S.players[a.data.opp];
+      const win = o ? 1 / (1 + Math.exp(-(p.ab - o.ab) / 6)) : 0.5;
+      const exp = fightPurse(p);
+      L.push(`Bourse ${money(a.data.purse)}${a.data.bonus ? ` + ${money(a.data.bonus)} si victoire` : ''} · bourse habituelle ~${money(exp)}.`);
+      if (o) L.push(`Adversaire : ${o.n} (${o.ab}) · chance de victoire estimée ${Math.round(win * 100)} %.`);
+      L.push(`Pour l'agence : ${money(agencyValue(S, a, a.data))}.${a.data.title ? ' Combat pour un titre : énorme pour sa carrière.' : ''}`);
+      const ok = a.data.title || win + noise() / 30 > 0.35 || a.data.purse > exp * 1.4;
+      k = ok ? 'accept' : 'refuse'; verdict = ok ? 'à accepter' : 'trop risqué pour cette bourse';
+      break;
+    }
+    case 'poach': {
+      const ann = (p.sal || expectedEarnings(p)) * rate(S, p, p.sal) * cut(S, p) + sum(p.spons, (x) => x.amt * x.pct);
+      const costCounter = (p.sal || expectedEarnings(p)) * 0.01 * COMMISSION_RULES[p.sp].mandateMaxYears;
+      L.push(`${p.n} nous rapporte ~${money(ann)}/an. Satisfaction ${Math.round(p.sat)}/100.`);
+      L.push(`Baisser la commission d'1 point coûterait ~${money(costCounter)} sur le mandat.`);
+      k = ann * 2 > costCounter ? 'counter' : 'let'; verdict = k === 'counter' ? 'à retenir' : 'pas assez rentable pour le retenir';
+      break;
+    }
+    case 'scandal': {
+      const risk = sum(p.spons, (x) => x.amt * x.pct) * 2;
+      L.push(`Sponsors en jeu : ${p.spons.length} (~${money(risk)} de commissions sur 2 ans) · cellule de crise ${money(a.data.cost)}.`);
+      k = risk > a.data.cost || p.ab >= 65 ? 'crisis' : 'silence'; verdict = k === 'crisis' ? 'la cellule de crise vaut le coup' : 'pas grand-chose à perdre';
+      break;
+    }
+    case 'mandate': {
+      const ann = (p.sal || expectedEarnings(p)) * rate(S, p, p.sal) * cut(S, p);
+      L.push(`Rapporte ~${money(ann)}/an. Satisfaction ${Math.round(p.sat)}/100.`);
+      k = 'renew'; verdict = a.data.refuses ? 'il faut le convaincre' : 'à renouveler';
+      break;
+    }
+    case 'conflict': {
+      const s1 = S.staff[a.data.s1]; const s2 = S.staff[a.data.s2];
+      const sc = (x) => (x ? staffSkill(x) - E.agentClients(S, x.id).length / 3 : -99);
+      L.push(`${s1?.n} : compétence ${s1 ? staffSkill(s1).toFixed(1) : '-'}, ${s1 ? E.agentClients(S, s1.id).length : 0} clients · ${s2?.n} : compétence ${s2 ? staffSkill(s2).toFixed(1) : '-'}, ${s2 ? E.agentClients(S, s2.id).length : 0} clients.`);
+      k = sc(s1) + noise() >= sc(s2) ? 'a' : 'b'; verdict = `confier à ${k === 'a' ? s1?.n : s2?.n}`;
+      break;
+    }
+    case 'raise': {
+      const st = S.staff[a.data.sid];
+      const kept = (st?.perfYear || 0) * (1 - (st?.share || 0));
+      L.push(`${st?.n} a rapporté ${money(kept)} à l'agence cette saison pour ${money((st?.sal || 0) * 12)}/an de salaire.`);
+      const worth = kept > (st?.sal || 0) * 24;
+      k = worth ? (st.share < 0.45 ? 'share' : 'salary') : 'refuse'; verdict = worth ? 'il le mérite' : 'pas justifié';
+      break;
+    }
     case 'staffct': {
-      const st = S.staff[a.data.sid]; if (!st) return 'leave';
+      const st = S.staff[a.data.sid];
+      if (!st) break;
       const intern = st.ct?.t === 'stage';
       const needed = st.role === 'agent' && (E.agentClients(S, st.id).length > 0 || E.staffList(S, 'agent').filter((x) => x.id !== st.id && x.lic.some((l) => st.lic.includes(l))).length < 2);
+      const d = staffDemand(S, st, intern ? 'cdi' : 'cdd');
+      L.push(`${st.n} : compétence ${staffSkill(st).toFixed(1)}/20, moral ${Math.round(st.mor)}. Demande ${money(d.sal)}/mois${st.role === 'agent' ? ` et ${pct(d.share)}` : ''}.`);
+      if (st.role === 'agent') L.push(`${E.agentClients(S, st.id).length} client(s), ${money(st.perfYear || 0)} de commissions cette saison.`);
       const good = staffSkill(st) + noise() / 2 >= (intern ? 7 : 6.5) || st.post || needed;
-      return good ? (intern ? (st.role === 'agent' ? 'cdd' : 'cdi') : 'cdd') : 'leave';
+      k = good ? (intern ? (st.role === 'agent' ? 'cdd' : 'cdi') : 'cdd') : 'leave'; verdict = good ? 'à garder' : 'on peut s\'en passer';
+      break;
     }
-    case 'inquiry': return 'lawyer';
-    default: return a.def;
+    case 'inquiry': {
+      L.push(`Avocats : ${money(a.data.cost)} · risque sans avocat : 50 % d'amende de ${money(a.data.cost * 3)} et réputation en baisse.`);
+      k = 'lawyer'; verdict = 'prendre les avocats';
+      break;
+    }
+    default: break;
   }
+  return { lines: L, k, verdict };
 }
-const OPT_LABEL = (a, k) => a.options.find((o) => o.k === k)?.label || k;
+
 function logDecision(S, who, a, k, msg) {
   const o = ensure(S);
   (o.dec[who] = o.dec[who] || []).push({ w: S.week, t: `${a.title} → ${OPT_LABEL(a, k)}${msg ? ` (${msg})` : ''}` });
   if (o.dec[who].length > 40) o.dec[who].shift();
   o.stat[who] = (o.stat[who] || 0) + 1;
 }
+const OPT_LABEL = (a, k) => a.options.find((o) => o.k === k)?.label || k;
+const NEGOTIABLE = new Set(['transfer', 'contract', 'renewal', 'sponsor', 'fight']);
 function runDelegation(S) {
   for (const a of S.approvals.slice()) {
-    if (a.reco === undefined) {
-      // Les agents s'adressent parfois directement au patron, sans passer par leur directeur
-      const p = S.players[a.data.pid];
-      if (p && headOf(S, p.sp) && chance(0.12)) { const ag = E.agentOf(S, p); if (ag) a.direct = ag.n; }
-      a.reco = null;
-    }
+    if (a.seen) continue;
+    a.seen = true;
     const d = deciderFor(S, a);
     if (!d) continue;
-    const k = decide(S, a, d.s);
-    if (!inScope(a, d.level)) { a.reco = { who: d.s.n, post: postLabel(d.s.post), k, label: OPT_LABEL(a, k) }; continue; }
+    // Les agents s'adressent parfois directement au patron, sans passer par leur directeur
+    const p = S.players[a.data.pid];
+    if (p && d.who.startsWith('div:') && chance(0.1)) { const ag = E.agentOf(S, p); if (ag) { a.direct = ag.n; continue; } }
+    const key = authKeyOf(d.who);
+    const post = postLabel(d.s.post);
+    // 1. Analyse ; 2. négociation (s'il ne compte pas refuser) ; 3. analyse finale
+    let an = analyze(S, a, d.s);
+    // Il négocie même une offre qu'il juge trop basse : c'est souvent ce qui la rend acceptable
+    if (NEGOTIABLE.has(a.type) && !(a.type === 'transfer' && E.playerWantsMove(S, p, S.clubs[a.data.buyer], a.data.sal) < -0.6)) {
+      const before = agencyValue(S, a, a.data);
+      const r = E.preNego(S, a, d.s.a.neg + (goalOf(S, p?.sp) === 'profit' ? 2 : 0) + skillF(coo(S)) * 2);
+      if (r) {
+        const gain = agencyValue(S, a, a.data) - before;
+        a.preneg = { who: d.s.n, by: d.who, before: E.negoText(a, r.before), after: E.negoText(a, r.after), gain };
+        a.options = a.options.filter((o) => o.k !== 'nego');
+        an = analyze(S, a, d.s);
+      }
+    }
+    a.ana = { who: d.s.n, post, lines: an.lines, verdict: an.verdict, k: an.k, label: OPT_LABEL(a, an.k) };
+    if (!canDecide(S, key, a.type)) continue; // transmis au PDG avec l'analyse
     if (a.type === 'mandate' && a.data.refuses) {
-      // Le directeur rencontre le client lui-même
-      const p = S.players[a.data.pid];
       if (p && chance(0.3 + staffSkill(d.s) / 60)) { a.data.refuses = false; p.sat = clamp(p.sat + 10, 0, 100); }
     }
     if (a.type === 'staffct') {
       const st = S.staff[a.data.sid];
-      if (k !== 'leave' && st) {
-        // Le DRH négocie : il propose un peu moins que la demande
-        const t = k === 'cdi' ? 'cdi' : 'cdd';
+      if (an.k !== 'leave' && st) {
+        const t = an.k === 'cdi' ? 'cdi' : 'cdd';
         const dm = staffDemand(S, st, t);
-        const off = { sal: Math.round(dm.sal * (0.96 + staffSkill(d.s) / 500) / 50) * 50, share: dm.share, years: 3 };
+        const off = { sal: Math.round(dm.sal * (0.94 + staffSkill(d.s) / 500) / 50) * 50, share: dm.share, years: 3 };
         const r = offerContract(S, st.id, off, t);
-        logDecision(S, d.who, a, k, r.msg);
-        if (r.ok) S.approvals = S.approvals.filter((x) => x !== a);
-        else { a.reco = { who: d.s.n, post: postLabel(d.s.post), k, label: 'Il a échoué, à vous de voir' }; a.direct = d.s.n; }
+        logDecision(S, d.who, a, an.k, r.msg);
+        if (r.ok) credit(S, d.who, (dm.sal - off.sal) * 36, 'Économies sur les contrats');
+        else { a.ana.label = 'Il a échoué : à vous de voir'; }
         continue;
       }
     }
-    const opt = a.options.find((x) => x.k === k);
-    if (!opt || opt.ap) { a.reco = { who: d.s.n, post: postLabel(d.s.post), k, label: OPT_LABEL(a, k) }; continue; }
-    const r = E.resolveApproval(S, a.id, k);
-    if (r.keep) { a.reco = { who: d.s.n, post: postLabel(d.s.post), k, label: OPT_LABEL(a, k) }; continue; }
-    logDecision(S, d.who, a, k, r.msg);
-    E.addNews(S, `🗂️ ${d.s.n} (${postLabel(d.s.post).toLowerCase()}) : ${a.title} → ${OPT_LABEL(a, k)}. ${r.msg || ''}`, 'info', a.data.pid || null);
+    const opt = a.options.find((x) => x.k === an.k);
+    if (!opt || opt.ap) continue;
+    const r = E.resolveApproval(S, a.id, an.k);
+    if (r.keep) continue;
+    if (an.k === 'pitch' && r.msg) { const px = S.pitches.find((x) => x.pid === a.data.pid); if (px) px.by = d.who; }
+    logDecision(S, d.who, a, an.k, r.msg);
+    E.addNews(S, `🗂️ ${d.s.n} (${post.toLowerCase()}) : ${a.title} → ${OPT_LABEL(a, an.k)}. ${r.msg || ''}`, 'info', a.data.pid || null);
   }
 }
-// Objectif « croissance » ou « jeunes » : le directeur lance lui-même des démarchages
+// Dossier conclu : le gain de la pré-négociation du directeur lui est attribué
+export function onResolved(S, a, opt) {
+  if (a.preneg && opt === 'accept' && !a.credited) { a.credited = true; credit(S, a.preneg.by, a.preneg.gain, 'Négociations'); }
+}
+// Un client signé grâce à un directeur : on lui attribue la première année de commissions attendue
+export function onSigned(S, x, p) {
+  if (!x.by) return;
+  const lg = leagueOfP(S, p);
+  const sal = p.sal || (SPORTS[p.sp].ind ? expectedEarnings(p) : expectedSalary(p, lg));
+  credit(S, x.by, sal * rate(S, p, sal) * cut(S, p), 'Clients signés');
+}
+// Le réseau du directeur : il fait remonter des pistes et lance les démarchages (objectifs croissance / jeunes)
 function directorInitiatives(S) {
   for (const sp of S.agency.divisions) {
     const h = headOf(S, sp); if (!h) continue;
+    // Pistes du réseau : un rapport sur un sportif que vos recruteurs n'ont pas vu
+    if (chance(0.12 + skillF(h) * 0.18)) {
+      const rep = E.agencyRep(S, sp);
+      const pool = Object.values(S.players).filter((p) => p.sp === sp && p.ag !== 'P' && !S.known[p.id] && !S.pitches.some((x) => x.pid === p.id) && p.pot >= 55 && p.ab * 0.75 <= rep + 30 && p.ab <= rep + 45);
+      const p = pool.sort((a, b) => (b.pot - b.ab * 0.3) - (a.pot - a.ab * 0.3))[randi(0, Math.min(5, pool.length - 1))];
+      if (p) E.networkLead(S, p, h);
+    }
     const goal = goalOf(S, sp);
     if (goal !== 'growth' && goal !== 'youth') continue;
+    if (!canDecide(S, sp, 'report')) continue;
     if (!chance(0.35 + skillF(h) * 0.3)) continue;
     const thr = clamp(E.agencyRep(S, sp) * 0.4 + 38, 48, 72);
     const known = Object.entries(S.known).map(([id, k]) => ({ p: S.players[id], k })).filter(({ p, k }) => p && p.sp === sp && p.ag !== 'P' && !S.pitches.some((x) => x.pid === p.id)
@@ -452,6 +607,7 @@ function directorInitiatives(S) {
     if (!t) continue;
     const r = E.startPitch(S, t.p.id);
     if (r.ok) {
+      const px = S.pitches.find((x) => x.pid === t.p.id); if (px) px.by = `div:${sp}`;
       logDecision(S, `div:${sp}`, { title: `Démarchage de ${t.p.n}`, options: [] }, 'lancé', '');
       E.addNews(S, `🎯 ${h.n} (directeur ${SPORTS[sp].name}) lance un démarchage : ${r.msg}`, 'info', t.p.id);
     }
@@ -482,7 +638,7 @@ export function monthly(S, add, k) {
   if (vision(S) === 'croissance') for (const sp of S.agency.divisions) if (S.agency.rep[sp] < 60) S.agency.rep[sp] = clamp(S.agency.rep[sp] + 0.1, 0, 99);
   // Directeur financier : placement de la trésorerie
   const cfo = holder(S, 'cfo');
-  if (cfo && S.agency.cash > 0) add('in', 'Produits financiers (trésorerie placée)', Math.round(S.agency.cash * (0.012 + skillF(cfo) * 0.015) / 12));
+  if (cfo && S.agency.cash > 0) { const v = Math.round(S.agency.cash * (0.015 + skillF(cfo) * 0.02) / 12); add('in', 'Produits financiers (trésorerie placée)', v); credit(S, 'cfo', v, 'Placement de la trésorerie'); }
 }
 // Après l'impôt : rapports des directeurs
 export function monthlyReports(S, k, taxSaved) {
@@ -501,13 +657,15 @@ export function monthlyReports(S, k, taxSaved) {
       `Chiffre d'affaires du mois : ${money(inc)} · charges directes : ${money(dep)} · contribution : ${money(inc - dep, { plus: true })}.`,
       `Sur 12 mois : ${money(y.res, { plus: true })} de contribution.`,
       `${cl.length} client(s), satisfaction moyenne ${cl.length ? Math.round(sum(cl, (p) => p.sat) / cl.length) : '-'}/100, réputation ${Math.round(S.agency.rep[sp])}.`,
-      `Objectif : ${DIV_GOALS[goalOf(S, sp)].name}. Délégation : ${DELEG_LEVELS[o.deleg[sp] ?? 1].name}.`,
+      `Objectif : ${DIV_GOALS[goalOf(S, sp)].name}.`,
+      ...roiLines(S, `div:${sp}`, h),
       ...(dec.length ? [`Décisions prises pour vous (${dec.length}) :`, ...dec.slice(-6).map((x) => `• ${x.t}`)] : ['Aucune décision prise ce mois-ci.']),
       ...divAlerts(S, sp, y),
     ];
     out.push({ by: h.id, post: `div:${sp}`, title: `${SPORTS[sp].icon} Rapport ${SPORTS[sp].name} · ${fmtMonthKey(k)}`, lines });
   }
   const cfo = holder(S, 'cfo');
+  if (cfo) credit(S, 'cfo', taxSaved || 0, 'Optimisation fiscale');
   if (cfo) {
     const inc = sum(Object.values(L.in)); const dep = sum(Object.values(L.out));
     const g = groupPL(S, 12);
@@ -515,6 +673,7 @@ export function monthlyReports(S, k, taxSaved) {
       `Résultat du mois : ${money(inc - dep, { plus: true })} (${money(inc)} encaissés, ${money(dep)} dépensés).`,
       `Trésorerie : ${money(S.agency.cash)}. Dettes : ${money(sum(S.loans || [], (l) => l.left))}.`,
       `Impôts économisés grâce à l'optimisation : ${money(taxSaved || 0)}.`,
+      ...roiLines(S, 'cfo', cfo),
       `Sur 12 mois : holding ${money(g.res, { plus: true })} dont siège ${money(g.hold.res, { plus: true })}.`,
       ...S.agency.divisions.map((sp) => `• ${SPORTS[sp].name} : ${money(g.divs[sp].res, { plus: true })}`),
       ...(S.agency.cash < 3 * dep ? ['⚠️ Moins de 3 mois de charges en trésorerie : prudence.'] : []),
@@ -536,6 +695,7 @@ export function monthlyReports(S, k, taxSaved) {
       ...(ending.length ? [`Contrats qui se terminent dans les 3 mois : ${ending.map((s) => s.n).join(', ')}.`] : []),
       ...st.filter((s) => s.mor < 35).map((s) => `⚠️ ${s.n} a le moral au plus bas (${Math.round(s.mor)}).`),
       ...(o.dec.drh || []).filter((x) => monthKey(x.w) === k).map((x) => `• ${x.t}`),
+      ...roiLines(S, 'drh', drh),
     ] });
   }
   for (const br of S.agency.branches || []) {
@@ -556,6 +716,7 @@ export function monthlyReports(S, k, taxSaved) {
       ...S.agency.divisions.map((sp) => `• ${SPORTS[sp].name} : contribution ${money(g.divs[sp].res, { plus: true })}${headOf(S, sp) ? ` (dirigée par ${headOf(S, sp).n})` : ' (sans directeur : je m\'en occupe)'}`),
       `• Siège : ${money(g.hold.res, { plus: true })}.`,
       ...(o.dec.coo || []).filter((x) => k - monthKey(x.w) < 3).slice(-6).map((x) => `• ${x.t}`),
+      ...roiLines(S, 'coo', c),
       ...S.agency.divisions.flatMap((sp) => divAlerts(S, sp, divPL(S, sp, 12))),
       ...allPosts(S).filter((p) => !holder(S, p)).slice(0, 4).map((p) => `Poste vacant : ${postLabel(p)}.`),
     ] });
@@ -566,6 +727,16 @@ export function monthlyReports(S, k, taxSaved) {
   }
   if (o.reports.length > 60) o.reports.length = 60;
   if (out.length) E.addNews(S, `📑 ${out.length} rapport(s) de vos directeurs (Entreprise › Organisation).`, 'info');
+}
+// Ce que rapporte le directeur comparé à ce qu'il coûte
+function roiLines(S, who, s) {
+  const V = S.org.val[who] || {};
+  const k = monthKey(S.week) - 1;
+  const m = V[k] || V[k + 1] || { tot: 0, items: {} };
+  const y = valueOf(S, who, 12);
+  const cost = s.sal * Math.min(12, Math.max(1, Math.round((S.week - (s.promoted ?? s.hired ?? 0)) / 4.33)));
+  return [`💶 Ce que j'ai rapporté ce mois : ${money(m.tot)}${Object.keys(m.items).length ? ` (${Object.entries(m.items).map(([c, v]) => `${c.toLowerCase()} ${money(v)}`).join(', ')})` : ''}. Mon poste coûte ${money(s.sal)}/mois.`,
+    `Sur 12 mois : ${money(y)} rapportés pour ${money(cost)} de salaire → ${y >= cost ? `rentable (${money(y - cost, { plus: true })})` : `pas encore rentable (${money(y - cost, { plus: true })})`}.`];
 }
 function divAlerts(S, sp, y) {
   const out = [];

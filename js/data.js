@@ -249,15 +249,27 @@ export const POSTS = {
   cmo: { role: 'cmo', name: 'Directeur marketing', req: 10, lead: 8, desc: 'Fait connaître l\'agence : gère le budget marketing (notoriété, attirer des clients ou des marques).' },
   cfo: { role: 'cfo', name: 'Directeur financier', req: 10, lead: 8, desc: 'Optimise les impôts, place la trésorerie, obtient de meilleurs taux et vous fait un rapport financier chaque mois.' },
   drh: { role: 'drh', name: 'Directeur des ressources humaines', req: 10, lead: 8, desc: 'Moral du staff, contrats, stagiaires, demandes d\'augmentation, formations moins chères et meilleurs candidats.' },
-  div: { role: 'director', name: 'Directeur de division', req: 10, lead: 9, desc: 'Dirige une division : décide à votre place selon la délégation que vous lui donnez, poursuit l\'objectif fixé et vous fait un rapport chaque mois.' },
+  div: { role: 'director', name: 'Directeur de division', req: 10, lead: 9, desc: 'Dirige une division : analyse et négocie chaque dossier avant de vous le transmettre, décide seul seulement de ce que vous lui confiez, apporte des pistes de son réseau et vous fait un rapport chaque mois.' },
   br: { role: 'manager', name: 'Responsable de bureau régional', req: 9, lead: 7, desc: 'Fait vivre un bureau régional : plus de réputation et de détection sur ses marchés, clients locaux mieux suivis.' },
 };
 
-export const DELEG_LEVELS = [
-  { name: 'Tout me remonter', desc: 'Le directeur donne seulement son avis sur chaque dossier. Vous décidez de tout.' },
-  { name: 'Décisions courantes', desc: 'Il traite les rapports de recrutement, sponsors, contrats, prolongations, renouvellements de mandat et combats ordinaires. Les transferts, scandales, débauchages et combats pour un titre vous remontent.' },
-  { name: 'Large autonomie', desc: 'Il traite aussi les transferts, les scandales, les débauchages et les combats pour un titre. Seules les décisions stratégiques vous remontent.' },
-];
+// Décisions qu'un directeur peut prendre seul si vous l'y autorisez (sinon il analyse, négocie et vous transmet)
+// def : autorisé par défaut (les décisions basiques) · scope : div (directeur de division / opérations), coo, rh
+export const DECISIONS = {
+  report: { name: 'Rapports de recrutement', desc: 'Démarcher les joueurs que son analyse juge rentables, classer les autres.', def: true, scope: 'div' },
+  conflict: { name: 'Conflits entre agents', desc: 'Confier le dossier à l\'agent le plus adapté.', def: true, scope: 'div' },
+  mandate: { name: 'Renouvellements de mandat', desc: 'Renouveler aux conditions demandées, rencontrer un client qui hésite.', def: true, scope: 'div' },
+  sponsor: { name: 'Contrats de sponsoring', desc: 'Signer après avoir négocié.', def: false, scope: 'div' },
+  contract: { name: 'Contrats en club', desc: 'Joueurs libres, draft, agence libre : signer après négociation.', def: false, scope: 'div' },
+  renewal: { name: 'Prolongations de contrat', desc: 'Accepter ou refuser une prolongation après négociation.', def: false, scope: 'div' },
+  transfer: { name: 'Transferts', desc: 'Accepter ou refuser un transfert après négociation.', def: false, scope: 'div' },
+  fight: { name: 'Combats', desc: 'Accepter ou refuser un combat après négociation de la bourse.', def: false, scope: 'div', combat: true },
+  poach: { name: 'Tentatives de débauchage', desc: 'Retenir ou laisser partir un client approché par un rival.', def: false, scope: 'div' },
+  scandal: { name: 'Scandales', desc: 'Cellule de crise ou silence.', def: false, scope: 'div' },
+  inquiry: { name: 'Enquêtes de la fédération', desc: 'Mandater un cabinet d\'avocats.', def: false, scope: 'coo' },
+  raise: { name: 'Demandes d\'augmentation', desc: 'Accorder ou refuser selon ce que rapporte la personne.', def: false, scope: 'rh' },
+  staffct: { name: 'Fins de contrat et stages', desc: 'Prolonger, embaucher un stagiaire ou laisser partir, après négociation.', def: false, scope: 'rh' },
+};
 export const DIV_GOALS = {
   balanced: { name: 'Équilibre', icon: '⚖️', desc: 'Un peu de tout, sans priorité.' },
   growth: { name: 'Croissance', icon: '📈', desc: 'Signer plus de clients : le directeur lance lui-même des démarchages.' },

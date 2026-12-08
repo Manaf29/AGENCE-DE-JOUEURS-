@@ -1,5 +1,5 @@
 // Interface mobile : rendu des écrans, navigation par onglets, actions.
-import { POSTS, DELEG_LEVELS, DIV_GOALS, VISIONS, MKT_FOCUS, COURSES, CITIES, SPORTS, DIFFICULTIES, OFFICES, ROLES, ATTRS, POS_LABEL, NAT_FLAG, NAT_LABEL, GOALS, PERSONALITIES, COMMISSION_RULES, PURCHASES, VACATIONS, CURRENCIES, LEAGUES, INVESTMENTS, SPORT_IDS, INVESTOR_TYPES, DIVIDEND_TAX } from './data.js';
+import { POSTS, DECISIONS, DIV_GOALS, VISIONS, MKT_FOCUS, COURSES, CITIES, SPORTS, DIFFICULTIES, OFFICES, ROLES, ATTRS, POS_LABEL, NAT_FLAG, NAT_LABEL, GOALS, PERSONALITIES, COMMISSION_RULES, PURCHASES, VACATIONS, CURRENCIES, LEAGUES, INVESTMENTS, SPORT_IDS, INVESTOR_TYPES, DIVIDEND_TAX } from './data.js';
 import { money, pct, esc, fmtDate, seasonLabel, weekOfYear, monthKey, fmtMonthShort, fmtMonthKey, sum, clamp, setCurrency } from './util.js';
 import { newGame, leagueById, staffSkill, expectedSalary, expectedEarnings, fightPurse } from './world.js';
 import * as B from './business.js';
@@ -318,7 +318,7 @@ const VIEWS = {
     }
     if (!S.approvals.length) return html + `<div class="empty"><div class="e">📭</div>Aucun dossier en attente.<br><span class="small">Appuyez sur Continuer pour avancer d'une semaine.</span></div>`;
     const list = S.approvals.slice().sort((a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0) || a.exp - b.exp);
-    return html + `<div class="small muted" style="margin:0 4px 10px">Rien ne se signe sans vous (sauf seuils de délégation dans Agence › Délégation). Un dossier non traité reçoit la décision par défaut à son échéance.</div>` +
+    return html + `<div class="small muted" style="margin:0 4px 10px">Rien ne se signe sans vous, sauf les seuils de délégation (Agence › Délégation) et les types de dossiers que vous confiez à vos directeurs (Agence › Organisation). Quand un directeur existe, il analyse et négocie chaque dossier avant de vous l'envoyer. Un dossier non traité reçoit la décision par défaut à son échéance.</div>` +
       list.map((a) => apprCard(a)).join('');
   },
 
@@ -534,25 +534,26 @@ const VIEWS = {
         : `<div class="item" data-act="assignSheet" data-a="${post}"><div class="av">➕</div><div class="t"><b>${esc(ORG.postLabel(post))}</b><small class="neg">Poste vacant · nommer en interne ou recruter</small></div><div class="r"><small>›</small></div></div>`;
     };
     const unread = o.reports.filter((r) => !r.read).length;
-    let html = back() + `<div class="card"><b>🕶️ ${esc(S.boss.name)} · PDG</b><div class="small muted" style="margin-top:4px">Les directeurs décident à votre place selon la délégation que vous leur donnez et vous envoient leurs rapports. Les agents peuvent toujours s'adresser à vous directement. Un dossier hors de leur délégation vous arrive avec leur avis.</div></div>`;
+    let html = back() + `<div class="card"><b>🕶️ ${esc(S.boss.name)} · PDG</b><div class="small muted" style="margin-top:4px">Vous gardez la décision finale. Chaque dossier passe d'abord par le directeur concerné : il l'analyse, négocie, puis vous le transmet avec sa recommandation. Il ne décide seul que des types de dossiers que vous lui confiez (par défaut, les basiques). Les agents peuvent toujours s'adresser à vous directement.</div></div>`;
     html += `<div class="card tap" data-act="push" data-a="seminar"><div class="row"><span style="font-size:24px">🏛️</span><div class="grow"><b>Réunion annuelle au siège</b><div class="small muted">${ORG.seminarDone(S) ? `Tenue cette saison · vision : ${VISIONS[ORG.visionOf(S)]?.name || '-'}` : 'À tenir cette saison : bilan des divisions, stratégie et vision'}</div></div><span class="muted">›</span></div></div>`;
     html += sec('Rapports', unread ? `${unread} non lu(s)` : '', 'push', 'reports') + `<div class="card tap" data-act="push" data-a="reports"><div class="small">${o.reports.length ? o.reports.slice(0, 3).map((r) => `${r.read ? '' : '🔵 '}${esc(r.title)}`).join('<br>') : 'Aucun rapport pour l\'instant. Nommez des directeurs : ils vous écriront chaque mois.'}</div></div>`;
     html += sec('Direction générale') + `<div class="list">${slot('coo')}</div><div class="small muted" style="margin:4px 4px 10px">${POSTS.coo.desc}</div>`;
-    if (ORG.coo(S)) html += `<div class="card"><b>Délégation au directeur des opérations</b><div class="small muted">Pour les divisions sans directeur${ORG.coo(S) && (o.deleg.coo ?? 1) >= 2 ? ' et les enquêtes de la fédération' : ''}.</div>${delegChips('coo')}</div>`;
+    if (ORG.coo(S)) html += `<div class="card"><b>Directeur des opérations</b><div class="small muted">Il traite les dossiers des divisions sans directeur et les enquêtes de la fédération. ${valLine('coo')}</div>${authBlock('coo', 'coo')}</div>`;
     html += sec('Divisions');
     for (const sp of S.agency.divisions) {
       const h = ORG.headOf(S, sp);
       const y = ORG.divPL(S, sp, 12);
       html += `<div class="card"><div class="row"><div class="grow"><b>${SPORTS[sp].icon} ${SPORTS[sp].name}</b><div class="small muted">${E.clients(S, sp).length} client(s) · contribution 12 mois <b class="${y.res >= 0 ? 'pos' : 'neg'}">${money(y.res, { plus: true })}</b></div></div></div>
         <div class="list" style="margin-top:8px">${slot(`div:${sp}`)}</div>
-        ${h ? `<div class="small" style="margin-top:8px"><b>Délégation</b></div>${delegChips(sp)}<div class="small" style="margin-top:8px"><b>Objectif</b></div><div class="chips">${Object.entries(DIV_GOALS).map(([k, g]) => `<button class="chip ${(o.goal[sp] || 'balanced') === k ? 'on' : ''}" data-act="setGoal" data-a="${sp}|${k}">${g.icon} ${g.name}</button>`).join('')}</div><div class="small muted">${DIV_GOALS[o.goal[sp] || 'balanced'].desc}</div>` : ''}</div>`;
+        ${h ? `<div class="small muted" style="margin-top:6px">${valLine(`div:${sp}`)}</div>${authBlock(sp, 'div', sp)}<div class="small" style="margin-top:8px"><b>Objectif</b></div><div class="chips">${Object.entries(DIV_GOALS).map(([k, g]) => `<button class="chip ${(o.goal[sp] || 'balanced') === k ? 'on' : ''}" data-act="setGoal" data-a="${sp}|${k}">${g.icon} ${g.name}</button>`).join('')}</div><div class="small muted">${DIV_GOALS[o.goal[sp] || 'balanced'].desc}</div>` : ''}</div>`;
     }
     html += sec('Départements') + `<div class="list">${['cmo', 'cfo', 'drh'].map(slot).join('')}</div>`;
     html += `<div class="card"><b>📣 Budget marketing</b><div class="small muted">${ORG.holder(S, 'cmo') ? 'Géré par votre directeur marketing.' : 'Sans directeur marketing, une agence externe s\'en charge, moins efficacement.'}</div>
       <div class="negk"><span>Budget mensuel</span><b id="mkt-v">${money(o.mkt.budget || 0)}</b></div>
       <input type="range" min="0" max="100000" step="2500" value="${o.mkt.budget || 0}" data-in="mktBudget">
       <div class="chips">${Object.entries(MKT_FOCUS).map(([k, f]) => `<button class="chip ${o.mkt.focus === k ? 'on' : ''}" data-act="setFocus" data-a="${k}">${f.icon} ${f.name}</button>`).join('')}</div><div class="small muted">${MKT_FOCUS[o.mkt.focus].desc}</div></div>`;
-    if (ORG.holder(S, 'drh')) html += `<div class="card"><b>🧑‍💼 Le DRH gère les contrats et les augmentations</b>${delegChips('rh', true)}</div>`;
+    if (ORG.holder(S, 'drh')) html += `<div class="card"><b>🧑‍💼 DRH : contrats et augmentations</b><div class="small muted">${valLine('drh')}</div>${authBlock('rh', 'rh')}</div>`;
+    if (ORG.holder(S, 'cfo')) html += `<div class="card"><b>💹 Directeur financier</b><div class="small muted">${valLine('cfo')}</div></div>`;
     if (S.agency.branches.length) html += sec('Bureaux régionaux') + `<div class="list">${S.agency.branches.map((b) => slot(`br:${b.city}`)).join('')}</div>`;
     const loose = E.staffList(S).filter((s) => ROLES[s.role].exec && !s.post);
     if (loose.length) html += sec('Cadres sans affectation') + `<div class="list">${loose.map((s) => staffItem(s)).join('')}</div>`;
@@ -884,7 +885,7 @@ const VIEWS = {
         • <b>Rachat de parts</b> : par l'agence (les parts sont annulées) ou avec votre argent personnel.<br>
         • <b>Banque</b> : emprunts sur 2, 3 ou 5 ans, remboursés chaque mois ; les intérêts sont des charges.<br>
         • <b>Locaux</b> : achetez vos bureaux (plus de loyer) et ouvrez des <b>bureaux régionaux</b> pour couvrir d'autres marchés et loger plus de staff.<br><br>
-        • <b>Organisation</b> : nommez un directeur des opérations, un directeur par division, des directeurs marketing, financier et RH, et un responsable par bureau régional (promotion interne ou recrutement). Fixez à chacun sa délégation et son objectif : ils décident à votre place, vous donnent leur avis sur le reste et vous envoient des rapports. Chaque saison, tenez la <b>réunion annuelle au siège</b> pour choisir la vision.<br><br>
+        • <b>Organisation</b> : nommez un directeur des opérations, un directeur par division, des directeurs marketing, financier et RH, et un responsable par bureau régional (promotion interne ou recrutement). Chaque dossier passe d'abord par le directeur concerné : il l'analyse (niveau, potentiel, salaire, rentabilité sur la durée, valeur de revente, risques), négocie les conditions, puis vous le transmet avec sa recommandation. C'est vous qui décidez. Pour chaque type de dossier, vous choisissez s'il peut décider seul (par défaut : seulement les dossiers basiques). Chaque rapport compare ce qu'il rapporte à ce qu'il coûte. Chaque saison, tenez la <b>réunion annuelle au siège</b> pour choisir la vision.<br><br>
         • <b>Contrats du staff</b> : les agents sont en CDD (renouvelables et négociables), les autres en CDI ; les stagiaires coûtent peu et peuvent être embauchés à la fin de leur stage. Les formations (management, Executive MBA, finance, marketing, négociation) préparent aux promotions.<br><br>
         • <b>Holding et divisions</b> : chaque division a ses comptes ; le siège porte les frais communs ; tout est consolidé dans les finances de l'agence.<br><br>
         Tout est facultatif : c'est votre stratégie.`) +
@@ -957,10 +958,18 @@ function rateRow(label, key, v, min, max, note) {
   return `<label class="f">${label} : <b style="color:var(--text)">${pct(v, 1)}</b></label><input type="range" min="${min * 1000}" max="${max * 1000}" step="5" value="${Math.round(v * 1000)}" data-in="rate:${key}">${note ? `<div class="small muted">${note}</div>` : ''}`;
 }
 function relLabel(r = 0) { return r >= 40 ? '<span class="pos">excellente</span>' : r >= 15 ? 'bonne' : r > -10 ? 'neutre' : '<span class="neg">tendue</span>'; }
-function delegChips(key, rh = false) {
-  const lv = S.org.deleg[key] ?? 1;
-  const levels = rh ? [['0', 'Tout me remonter'], ['1', 'Il décide']] : DELEG_LEVELS.map((l, i) => [String(i), l.name]);
-  return `<div class="chips">${levels.map(([i, l]) => `<button class="chip ${String(lv) === i ? 'on' : ''}" data-act="setDeleg" data-a="${key}|${i}">${l}</button>`).join('')}</div>${rh ? '' : `<div class="small muted">${DELEG_LEVELS[lv].desc}</div>`}`;
+// Ce qu'un directeur peut décider seul (le reste vous est transmis avec son analyse)
+function valLine(who) {
+  const h = who === 'coo' ? ORG.coo(S) : ORG.holder(S, who);
+  if (!h) return '';
+  const v = ORG.valueOf(S, who, 12); const cost = h.sal * Math.min(12, Math.max(1, Math.round((S.week - (h.promoted ?? h.hired ?? 0)) / 4.33)));
+  return `Rapporté sur 12 mois : <b class="${v >= cost ? 'pos' : ''}">${money(v)}</b> pour ${money(cost)} de salaire.`;
+}
+function authBlock(key, scope, sp = null) {
+  const types = Object.entries(DECISIONS).filter(([, d]) => (scope === 'coo' ? d.scope === 'div' || d.scope === 'coo' : d.scope === scope) && (!d.combat || !sp || SPORTS[sp].combat));
+  const on = types.filter(([t]) => ORG.canDecide(S, key, t)).length;
+  return `<details class="auth"><summary class="small"><b>Ce qu'il décide seul</b> · ${on}/${types.length} type(s) de dossiers — le reste vous est transmis, analysé et négocié</summary>
+    <div class="list" style="margin-top:6px">${types.map(([t, d]) => { const v = ORG.canDecide(S, key, t); return `<div class="item" data-act="toggleAuth" data-a="${key}|${t}"><div class="av">${v ? '✅' : '📨'}</div><div class="t"><b>${d.name}</b><small class="wrap">${v ? 'Il décide seul' : 'Il analyse, négocie et vous transmet'} · ${d.desc}</small></div></div>`; }).join('')}</div></details>`;
 }
 function staffItem(s) {
   const cl = s.role === 'agent' ? `${E.agentClients(S, s.id).length}/${E.agentCapacity(s)} clients` : `compétence ${staffSkill(s).toFixed(0)}/20`;
@@ -1082,7 +1091,8 @@ function apprCard(a) {
     ${p ? `<button class="link" data-act="push" data-a="player:${p.id}">Fiche ›</button>` : ''}</div>
     <p>${esc(a.body)}</p>
     ${a.direct ? `<div class="small" style="margin:-4px 0 6px">📞 <b>${esc(a.direct)}</b> s'adresse directement à vous.</div>` : ''}
-    ${a.reco ? `<div class="small" style="margin:-4px 0 6px">🗂️ Avis de ${esc(a.reco.who)} (${esc(a.reco.post.toLowerCase())}) : <b>${esc(a.reco.label)}</b></div>` : ''}
+    ${a.preneg ? `<div class="small" style="margin:-4px 0 6px">🤝 <b>${esc(a.preneg.who)}</b> a déjà négocié : ${esc(a.preneg.before)} → <b class="pos">${esc(a.preneg.after)}</b>${a.preneg.gain > 0 ? ` (+${money(a.preneg.gain)} pour l'agence)` : ''}. Vous pouvez encore tenter de faire mieux vous-même.</div>` : ''}
+    ${a.ana ? `<details class="ana"${a.type === 'report' || a.type === 'transfer' ? ' open' : ''}><summary class="small">🗂️ Analyse de ${esc(a.ana.who)} (${esc(a.ana.post.toLowerCase())}) : <b>${esc(a.ana.label)}</b> — ${esc(a.ana.verdict)}</summary><div class="small muted" style="margin-top:4px">${a.ana.lines.map((l) => esc(l)).join('<br>')}</div></details>` : ''}
     ${commBlock(E.commPreview(S, a.type, p, a.neg ? { ...a.data, ...a.neg.cur } : a.data))}
     ${a.neg ? `<div class="small" style="margin:-4px 0 6px"><b>Négociation en cours</b> · offre actuelle : ${esc(E.negoText(a, a.neg.cur))}${a.neg.last ? ' (dernière offre)' : ''}</div>` : ''}
     <div class="btns">${a.neg ? btn('🤝 Reprendre la négociation', 'negoOpen', a.id, 'primary') : ''}${a.options.filter((o) => !(a.neg && o.k === 'boss')).map((o) => btn(o.label, 'appr', `${a.id}|${o.k}`, o.style, (o.ap && S.boss.ap < o.ap) || S.boss.vacation > 0)).join('')}</div>
@@ -1288,7 +1298,7 @@ const A = {
   seekFight(pid) { toast(E.requestFight(S, pid)); save(); render(); },
 
   // Organisation
-  setDeleg(arg) { const [k, v] = arg.split('|'); S.org.deleg[k] = Number(v); save(); render(); },
+  toggleAuth(arg) { const [k, t] = arg.split('|'); ORG.setAuth(S, k, t, !ORG.canDecide(S, k, t)); save(); render(); const d = document.querySelectorAll('details.auth'); d.forEach((x) => { if (x.innerHTML.includes(`${k}|${t}`)) x.open = true; }); },
   setGoal(arg) { const [sp, g] = arg.split('|'); S.org.goal[sp] = g; save(); render(); },
   setFocus(k) { S.org.mkt.focus = k; save(); render(); },
   readReports() { for (const r of S.org.reports) r.read = true; save(); render(); },

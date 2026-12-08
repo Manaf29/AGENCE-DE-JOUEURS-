@@ -255,7 +255,8 @@ export function negoText(a, o) {
   return `${money(o.sal)}/an`;
 }
 function negoLimits(S, a) {
-  const d = a.data; const p = S.players[d.pid];
+  // Après une pré-négociation par un directeur, la marge restante se calcule depuis l'offre d'origine
+  const d = a.orig ? { ...a.data, ...a.orig } : a.data; const p = S.players[d.pid];
   const c = S.clubs[d.buyer || d.club || p?.club];
   const bonus = (c?.rel || 0) / 400 + S.boss.image / 500 + (p && p.form > 3 ? 0.04 : 0) + (a.type === 'fight' && a.data.title ? 0.08 : 0) + (p && a.type !== 'sponsor' && c ? Math.max(0, p.ab - avgSquad(S, c.id)) / 100 : 0);
   const room = () => 1 + rand(0.06, 0.3) + bonus;
@@ -266,11 +267,26 @@ function negoLimits(S, a) {
   } else if (a.type === 'sponsor') lim.amt = negoRound('amt', d.amt * (room() + 0.1));
   else if (a.type === 'fight') lim.purse = negoRound('purse', d.purse * room());
   else lim.sal = negoRound('sal', d.sal * room());
+  if (a.orig) for (const k of Object.keys(lim)) lim[k] = Math.max(lim[k], a.data[k]);
   return lim;
+}
+// Pré-négociation par un directeur avant de transmettre le dossier au PDG (sans risque de rupture :
+// il reste prudent et laisse au PDG la marge restante)
+export function preNego(S, a, skill) {
+  if (!NEGO_KEYS[a.type] || a.neg || a.orig) return null;
+  const lim = negoLimits(S, a);
+  const share = clamp(0.15 + skill / 20 * 0.5 + gauss() * 0.08, 0.08, 0.75);
+  const before = {}; const after = {};
+  for (const k of NEGO_KEYS[a.type]) { before[k] = a.data[k]; after[k] = Math.max(a.data[k], negoRound(k, a.data[k] + (lim[k] - a.data[k]) * share)); }
+  if (NEGO_KEYS[a.type].every((k) => after[k] === before[k])) return null;
+  a.orig = before;
+  Object.assign(a.data, after);
+  return { before, after };
 }
 function negoClose(S, a, vals, msg) {
   Object.assign(a.data, vals);
   const r = HANDLERS[a.type](S, a, 'accept') || {};
+  ORG.onResolved(S, a, 'accept');
   S.approvals = S.approvals.filter((x) => x !== a);
   return { done: true, msg: `${msg} ${r.msg || ''}`.trim() };
 }
@@ -341,11 +357,12 @@ export function resolveApproval(S, id, opt) {
   const optDef = a.options.find((o) => o.k === opt);
   if (optDef?.ap && !spendAP(S, optDef.ap)) return { msg: 'Pas assez de points d\'action cette semaine.', keep: true };
   const res = HANDLERS[a.type]?.(S, a, opt) || {};
+  if (opt !== 'nego' && opt !== 'boss') ORG.onResolved(S, a, opt);
   if (!res.keep) S.approvals = S.approvals.filter((x) => x.id !== id);
   return res;
 }
 
-function playerWantsMove(S, p, buyerClub, newSal) {
+export function playerWantsMove(S, p, buyerClub, newSal) {
   const cur = clubOf(S, p);
   const repDiff = buyerClub.rep - (cur?.rep || 0);
   let w = repDiff / 10 + (newSal - p.sal) / Math.max(p.sal, 50000) * 1.5;
@@ -1181,14 +1198,20 @@ function runScouting(S) {
   }
 }
 
-function pushReport(S, p, sc, follow) {
+// Piste apportée par le réseau d'un directeur
+export function networkLead(S, p, h) {
+  if (S.approvals.some((a) => a.type === 'report' && a.data.pid === p.id)) return;
+  makeReport(S, p, h);
+  pushReport(S, p, h, false, true);
+}
+function pushReport(S, p, sc, follow, lead = false) {
   const k = S.known[p.id];
   if (S.agency.thresholds.reportAuto > 0 && p.val <= S.agency.thresholds.reportAuto && !follow) {
     const r = startPitch(S, p.id);
     if (r.ok) { addNews(S, `🔭 Délégation : ${sc?.n || 'un recruteur'} a repéré ${p.n} (${p.age} ans), démarchage lancé automatiquement.`, 'info', p.id); return; }
   }
   addApproval(S, {
-    type: 'report', title: `Rapport : ${p.n}`, icon: '🔭',
+    type: 'report', title: `${lead ? 'Piste du réseau' : 'Rapport'} : ${p.n}`, icon: lead ? '📇' : '🔭',
     sub: `${p.age} ans · ${clubOf(S, p)?.name || (p.college ? 'Université' : p.ind ? `${POS_LABEL[p.pos] || p.pos}${p.rank ? ` · ${p.rank}e` : ''}` : 'Sans club')}`,
     body: `${sc?.n || 'Votre recruteur'} recommande ${p.n}. Niveau estimé ${k.lo}–${k.hi}, potentiel ${k.plo}–${k.phi}. Valeur ${money(p.val)}. ${p.ag ? `Sous mandat chez ${S.rivals[p.ag].name}.` : 'Sans agent.'}`,
     data: { pid: p.id, scout: sc?.id }, exp: S.week + 4,
@@ -1205,7 +1228,7 @@ function runPitches(S) {
     const ag = S.staff[x.agent];
     if (!p || !ag || p.ag === 'P') return false;
     const c = pitchChance(S, x);
-    if (chance(c)) signClient(S, p, ag.id, p.ag);
+    if (chance(c)) { signClient(S, p, ag.id, p.ag); ORG.onSigned(S, x, p); }
     else {
       const who = p.ag ? `reste fidèle à ${S.rivals[p.ag].name}` : (p.ab > 60 && chance(0.5) ? `choisit une agence rivale` : 'décline la proposition');
       if (!p.ag && p.ab > 60 && who.includes('rivale')) p.ag = weightedPick(Object.values(S.rivals), (r) => r.rep[p.sp]).id;
