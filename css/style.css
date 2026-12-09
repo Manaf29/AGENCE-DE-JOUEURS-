@@ -259,3 +259,4 @@ table.t tr.tot td { font-weight: 800; border-bottom: 0; }
 .news.unread .tx { font-weight: 600; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); margin-right: 4px; vertical-align: middle; }
 .item .t small.wrap { white-space: normal; }
+.opinion { font-size: 13.5px; margin: -4px 0 8px; padding: 7px 10px; border-radius: 10px; background: color-mix(in srgb, var(--text) 6%, transparent); }

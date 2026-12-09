@@ -1,5 +1,5 @@
 // Moteur de simulation hebdomadaire : matchs, détection, démarchage, marché, finances, événements.
-import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS, NAT_LABEL, INVESTMENTS, SPORT_IDS, TEAM_SPORTS, LEAGUES, POS_LABEL } from './data.js';
+import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, LOCAL_BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS, NAT_LABEL, INVESTMENTS, SPORT_IDS, TEAM_SPORTS, LEAGUES, POS_LABEL } from './data.js';
 import { rand, randi, pick, chance, clamp, gauss, weightedPick, shuffle, sum, weekOfYear, seasonOf, monthKey, money, pct, fmtMonthKey, fmtDate } from './util.js';
 import { clampShare, agentShareRange, leagueById, marketValue, expectedSalary, expectedEarnings, genStaff, staffSkill, staffSalary, nextId, genYouth, genCollegeProspect, seasonEndWeek, buildLeagues, genFreePool, addMissingRivals, assignRivalAgents, DEFAULT_LG } from './world.js';
 import * as SE from './season.js';
@@ -242,8 +242,10 @@ export function pitchChance(S, x) {
 function signClient(S, p, agentId, viaRival) {
   const rule = COMMISSION_RULES[p.sp];
   const prev = p.ag;
+  const scoutId = S.known[p.id]?.by; // le recruteur qui a repéré le joueur
   p.ag = 'P';
   p.mand = { end: S.week + rule.mandateMaxYears * 52, pct: S.agency.comm[p.sp], agent: agentId, since: S.week };
+  if (S.staff[scoutId]?.role === 'scout') { p.mand.scout = scoutId; S.staff[scoutId].found = (S.staff[scoutId].found || 0) + 1; }
   p.sat = randi(66, 78);
   S.known[p.id] = { lo: p.ab, hi: p.ab, plo: Math.max(p.ab, p.pot - 2), phi: p.pot + 2, w: S.week, exact: true };
   S.stats.signed++;
@@ -408,6 +410,36 @@ export function playerWantsMove(S, p, buyerClub, newSal) {
   return w;
 }
 
+// Ce que le joueur pense d'une offre (transfert, contrat de joueur libre, prolongation), recalculé à l'affichage
+export function playerOpinion(S, a) {
+  const p = S.players[a.data.pid]; if (!p) return null;
+  const club = S.clubs[a.data.buyer || a.data.club || p.club];
+  const sal = a.data.sal || p.sal;
+  let w = 0; const why = [];
+  if (a.type === 'transfer' && club) {
+    w = playerWantsMove(S, p, club, sal);
+    const cur = clubOf(S, p);
+    const rd = club.rep - (cur?.rep || 0);
+    if (Math.abs(rd) >= 4) why.push(rd > 0 ? 'club plus prestigieux' : 'club moins prestigieux');
+    if (p.goal === 'family' && leagueById[club.lg].country !== leagueOf(S, p)?.country) why.push('ne veut pas quitter son pays');
+    if (p.goal === 'playtime') why.push(p.ab >= avgSquad(S, club.id) ? 'il y jouera' : 'peur de ne pas jouer');
+  } else if (a.type === 'contract' && club) {
+    const exp = expectedSalary(p, club.lg);
+    w = 0.6 + (club.rep - 55) / 20 + (sal - exp) / Math.max(exp, 50000) * 1.5 + (a.data.bonus ? Math.min(0.5, a.data.bonus / Math.max(exp, 50000) / 2) : 0);
+    if (p.goal === 'bigclub') w += (club.rep - 60) / 15;
+    if (p.goal === 'playtime') w += (p.ab - avgSquad(S, club.id)) / 8;
+    why.push('libre, il veut retrouver un club');
+    if (a.data.bonus) why.push(`prime de ${money(a.data.bonus)}`);
+  } else if (a.type === 'renewal' && club) {
+    w = (p.sat - 55) / 25 + (sal - p.sal) / Math.max(p.sal, 50000) * 1.5 - (p.wantsMove ? 0.9 : 0);
+    if (p.goal === 'bigclub' && club.rep < 60) { w -= 0.5; why.push('rêve d\'un plus grand club'); }
+    if (p.wantsMove) why.push('il pensait partir');
+  } else return null;
+  if (a.type !== 'contract' && sal !== p.sal) why.push(`salaire ${sal > p.sal ? '+' : ''}${Math.round((sal / Math.max(1, p.sal) - 1) * 100)} %`);
+  const [icon, label, cls] = w > 0.5 ? ['😍', 'très emballé', 'pos'] : w > 0 ? ['🙂', 'plutôt intéressé', 'pos'] : w > -0.6 ? ['🤔', 'hésite', ''] : ['🙅', a.type === 'renewal' ? 'ne veut pas prolonger' : 'ne veut pas y aller', 'neg'];
+  return { icon, label, cls, why, w };
+}
+
 function avgSquad(S, clubId) {
   const sq = Object.values(S.players).filter((x) => x.club === clubId);
   return sq.length ? sum(sq, (x) => x.ab) / sq.length : 50;
@@ -466,6 +498,8 @@ const HANDLERS = {
     const p = S.players[pid];
     if (!p || p.ag !== 'P') return {};
     if (opt === 'accept') {
+      const op = playerOpinion(S, a);
+      if (op && op.w < -0.6) p.sat = clamp(p.sat - 10, 0, 100);
       doTransfer(S, p, club, 0, sal, years);
       let extra = '';
       if (bonus) {
@@ -489,7 +523,7 @@ const HANDLERS = {
       // Prime de signature : commission sur la hausse de salaire (pour le foot, payée par le club)
       addNews(S, `📝 ${p.n} prolonge avec ${clubOf(S, p).name} jusqu'en ${2026 + Math.floor(p.cEnd / 52) + 1} (${money(p.sal)}/an).`, 'good', pid, { det: commPreview(S, 'renewal', p, { sal: p.sal, years }).map(commText) });
     };
-    if (opt === 'accept') { done(sal); return { msg: 'Prolongation signée.' }; }
+    if (opt === 'accept') { const op = playerOpinion(S, a); if (op && op.w < -0.6) p.sat = clamp(p.sat - 10, 0, 100); done(sal); return { msg: 'Prolongation signée.' }; }
     if (opt === 'nego' || opt === 'boss') return agentNego(S, a, opt === 'boss');
     p.noRenew = true;
     return { msg: 'Prolongation refusée. Le joueur sera libre en fin de contrat.' };
@@ -603,6 +637,63 @@ const HANDLERS = {
     return { msg: 'Offre refusée. Vous restez seul maître à bord.' };
   },
 };
+
+// Notoriété d'un sportif (base des offres de sponsoring)
+export function fameOf(S, p) {
+  const lg = leagueOf(S, p);
+  return p.ab + p.form * 0.8 + (lg ? lg.wealth * 4 : 0) + (p.sp === 'bask' && lg?.id === 'LPA' ? 6 : 0) + (FAME_BONUS[lg?.id] || 0) + (p.belts?.length ? 5 : 0) + (p.ind && p.rank <= 10 ? 4 : 0) + agencyRep(S, p.sp) / 12;
+}
+export const maxSponsors = (p) => (p.fame > 75 ? 4 : 3);
+// Montant annuel qu'une marque propose selon la notoriété
+export function sponsorAmount(fame) {
+  if (fame <= 64) return Math.round((4000 + Math.max(0, fame - 52) * 1000) * rand(0.8, 1.25) / 500) * 500;
+  return Math.round(15000 * Math.exp((fame - 64) / 6.5) * rand(0.7, 1.3) / 1000) * 1000;
+}
+// Crée une offre de sponsoring (spontanée, suite à une recherche de l'agent, ou renouvellement)
+export function sponsorOffer(S, p, o = {}) {
+  const fame = fameOf(S, p);
+  const local = fame <= 64 && !o.brand;
+  const pool = (local ? LOCAL_BRANDS : BRANDS).filter((b) => !p.spons.some((s) => s.brand === b));
+  const brand = o.brand || pick(pool.length ? pool : BRANDS);
+  const amt = o.amt || sponsorAmount(fame);
+  const years = randi(1, 3);
+  const com = amt * S.agency.comm.sponsor;
+  if (!o.renew && !o.search && com <= S.agency.thresholds.sponsorAuto) { addSponsor(S, p, { brand, amt, years }); return; }
+  const who = o.search ? `Suite aux démarches de ${agentOf(S, p)?.n || 'votre agent'}, ` : '';
+  addApproval(S, {
+    type: 'sponsor', title: `${o.renew ? 'Renouvellement sponsoring' : 'Sponsoring'} : ${p.n}`, icon: '💼', sub: `${brand}${local ? ' · partenaire local' : ''}`,
+    body: o.renew ? `Le contrat de ${p.n} avec ${brand} arrive à son terme. La marque propose de prolonger : ${money(amt)}/an pendant ${years} an(s) (avant : ${money(o.prev)}/an). Votre commission : ${money(com)}/an (${pct(S.agency.comm.sponsor)}).`
+      : `${who}${brand} veut faire de ${p.n} ${local ? 'son partenaire' : 'son ambassadeur'} : ${money(amt)}/an pendant ${years} an(s). Votre commission : ${money(com)}/an (${pct(S.agency.comm.sponsor)}).`,
+    data: { pid: p.id, brand, amt, years }, exp: S.week + 3,
+    options: [{ k: 'accept', label: 'Signer', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
+    def: 'accept',
+  });
+}
+// L'agent démarche des marques pour un client (une fois toutes les 8 semaines par joueur)
+export const SPONSOR_COOLDOWN = 8;
+export function sponsorSearch(S, pid) {
+  const p = S.players[pid];
+  if (!p || p.ag !== 'P') return 'Joueur introuvable.';
+  if (p.spons.length >= maxSponsors(p)) return `${p.n} a déjà ${p.spons.length} sponsors : c'est le maximum pour son image.`;
+  if (S.week - (p.sponsAsk ?? -99) < SPONSOR_COOLDOWN) return `Recherche déjà faite récemment. Prochaine possible le ${fmtDate(p.sponsAsk + SPONSOR_COOLDOWN)}.`;
+  p.sponsAsk = S.week;
+  S.sponsorSearch = S.sponsorSearch || [];
+  S.sponsorSearch.push({ pid, due: S.week + randi(1, 3) });
+  return `${agentOf(S, p)?.n || 'Votre agent'} démarche des marques pour ${p.n}. Réponse sous 1 à 3 semaines.`;
+}
+function runSponsorSearch(S) {
+  S.sponsorSearch = (S.sponsorSearch || []).filter((r) => {
+    if (r.due > S.week) return true;
+    const p = S.players[r.pid];
+    if (!p || p.ag !== 'P') return false;
+    const ag = agentOf(S, p);
+    const fame = fameOf(S, p);
+    const c = clamp((fame - 44) / 40 + ((ag?.a.net || 8) - 10) / 40 + (ORG.sponsorFactor(S, p) - 1) * 0.3, 0.08, 0.9);
+    if (chance(c) && !hasApproval(S, 'sponsor', p.id)) sponsorOffer(S, p, { search: true });
+    else addNews(S, `💼 Aucune marque n'a donné suite pour ${p.n} cette fois-ci${fame < 55 ? ' : il doit encore se faire un nom' : ''}.`, 'info', p.id);
+    return false;
+  });
+}
 
 function addSponsor(S, p, d) {
   p.spons.push({ brand: d.brand, amt: d.amt, end: S.week + d.years * 52, pct: S.agency.comm.sponsor });
@@ -874,6 +965,7 @@ export function advanceWeek(S) {
   runMarket(S);
   runContracts(S);
   runRandomEvents(S);
+  runSponsorSearch(S);
   ORG.weekly(S);
   expireApprovals(S);
   for (const sp of SPORT_IDS) if (SPORTS[sp].draft?.wy === wy) runDraft(S, sp);
@@ -1374,7 +1466,7 @@ function runOffers(S) {
       const wants = playerWantsMove(S, p, c, sal);
       addApproval(S, {
         type: 'transfer', title: `Offre de transfert : ${p.n}`, icon: '🔁', sub: `${c.name} (${lg.name}) · suite à votre proposition`,
-        body: `${c.name} répond à votre proposition : ${money(fee)} à ${clubOf(S, p).name} pour ${p.n}, salaire ${money(sal)}/an sur ${years} ans (actuel : ${money(p.sal)}). ${wants > 0.5 ? 'Le joueur est très emballé.' : wants > 0 ? 'Le joueur est plutôt intéressé.' : wants > -0.6 ? 'Le joueur hésite.' : 'Le joueur ne veut pas y aller.'}`,
+        body: `${c.name} répond à votre proposition : ${money(fee)} à ${clubOf(S, p).name} pour ${p.n}, salaire ${money(sal)}/an sur ${years} ans (actuel : ${money(p.sal)}).`,
         data: { pid: p.id, buyer: c.id, fee, sal, years }, exp: S.week + 2,
         options: [{ k: 'accept', label: 'Accepter', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
         def: 'refuse',
@@ -1436,7 +1528,7 @@ function runMarket(S) {
             addApproval(S, {
               type: 'transfer', title: `Offre de transfert : ${p.n}`, icon: '🔁',
               sub: `${buyer.name} (${lg.name})`,
-              body: `${buyer.name} propose ${money(fee)} à ${clubOf(S, p).name} pour ${p.n}. Salaire proposé : ${money(sal)}/an sur ${years} ans (actuel : ${money(p.sal)}). Commission de transfert estimée : ${money(transferCom)}. ${wants > 0.5 ? 'Le joueur est très emballé.' : wants > 0 ? 'Le joueur est plutôt intéressé.' : wants > -0.6 ? 'Le joueur hésite.' : 'Le joueur ne veut pas y aller.'}`,
+              body: `${buyer.name} propose ${money(fee)} à ${clubOf(S, p).name} pour ${p.n}. Salaire proposé : ${money(sal)}/an sur ${years} ans (actuel : ${money(p.sal)}). Commission de transfert estimée : ${money(transferCom)}.`,
               data: { pid: p.id, buyer: buyer.id, fee, sal, years }, exp: S.week + 2,
               options: [{ k: 'accept', label: 'Accepter', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
               def: 'refuse',
@@ -1654,6 +1746,12 @@ function monthly(S, mk) {
     if (p.club && p.sal) income('Commissions salaires', Math.round(p.sal * salaryCommissionRate(S, p) / 12));
     // Sport auto : les jeunes pilotes (hors F1) paient des honoraires de gestion mensuels (carrière, recherche de budget, baquet)
     if (p.sp === 'auto' && leagueOf(S, p)?.id !== 'F1') income('Honoraires de gestion (pilotes)', Math.round(clamp(2600 + (p.ab - 60) * 160, 2200, 6000) / 50) * 50);
+    // Contrats qui se terminent : la marque propose souvent de prolonger si le joueur a gardé sa notoriété
+    for (const s of p.spons.filter((x) => x.end <= S.week)) {
+      const f = fameOf(S, p);
+      if (f > 50 && chance(0.6) && !hasApproval(S, 'sponsor', p.id)) sponsorOffer(S, p, { renew: true, brand: s.brand, prev: s.amt, amt: Math.round(Math.max(s.amt * rand(0.85, 1.1), sponsorAmount(f)) / 500) * 500 });
+      else addNews(S, `💼 Fin du contrat de sponsoring entre ${p.n} et ${s.brand}.`, 'info', p.id);
+    }
     p.spons = p.spons.filter((s) => s.end > S.week);
     for (const s of p.spons) income('Commissions sponsoring', Math.round(s.amt * s.pct / 12));
   }
@@ -1723,25 +1821,11 @@ function monthly(S, mk) {
         def: refuses ? 'release' : 'renew',
       });
     }
-    // Sponsoring
-    const lg = leagueOf(S, p);
-    const fame = p.ab + p.form * 0.8 + (lg ? lg.wealth * 4 : 0) + (p.sp === 'bask' && lg?.id === 'LPA' ? 6 : 0) + (FAME_BONUS[lg?.id] || 0) + (p.belts?.length ? 5 : 0) + (p.ind && p.rank <= 10 ? 4 : 0) + agencyRep(S, p.sp) / 12;
+    // Sponsoring : offres spontanées (partenaires locaux dès qu'un joueur est un peu connu, grandes marques pour les stars)
+    const fame = fameOf(S, p);
     p.fame = fame;
     const media = S.agency.holders?.some((h) => h.type === 'media') ? 1.3 : 1;
-    if (fame > 64 && p.spons.length < 3 && chance((fame - 60) / 110 * media * ORG.sponsorFactor(S, p)) && !hasApproval(S, 'sponsor', p.id)) {
-      const amt = Math.round(15000 * Math.exp((fame - 64) / 6.5) * rand(0.7, 1.3) / 1000) * 1000;
-      const brand = pick(BRANDS.filter((b) => !p.spons.some((s) => s.brand === b)));
-      const years = randi(1, 3);
-      const com = amt * S.agency.comm.sponsor;
-      if (com <= S.agency.thresholds.sponsorAuto) addSponsor(S, p, { brand, amt, years });
-      else addApproval(S, {
-        type: 'sponsor', title: `Sponsoring : ${p.n}`, icon: '💼', sub: brand,
-        body: `${brand} veut faire de ${p.n} son ambassadeur : ${money(amt)}/an pendant ${years} an(s). Votre commission : ${money(com)}/an (${pct(S.agency.comm.sponsor)}).`,
-        data: { pid: p.id, brand, amt, years }, exp: S.week + 3,
-        options: [{ k: 'accept', label: 'Signer', style: 'primary' }, { k: 'nego', label: 'Faire négocier', style: '' }, { k: 'boss', label: 'Négocier moi-même (1 PA)', style: '', ap: 1 }, { k: 'refuse', label: 'Refuser', style: 'ghost' }],
-        def: 'accept',
-      });
-    }
+    if (fame > 52 && p.spons.length < maxSponsors(p) && chance((fame - 48) / 140 * media * ORG.sponsorFactor(S, p)) && !hasApproval(S, 'sponsor', p.id)) sponsorOffer(S, p);
   }
 
   // Moral du staff et demandes d'augmentation

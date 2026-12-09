@@ -318,6 +318,8 @@ export const RIVAL_NAMES = [
 
 export const BRANDS = ['Strydon', 'Velox', 'Nordline', 'Kairo Sport', 'Aurum Watches', 'Pulse Energy', 'Zenith Mobile', 'Baobab Telecom',
   'Atlas Banque', 'Orion Motors', 'Sahara Drinks', 'Lumen Audio', 'Kente Wear', 'Apex Gaming', 'BluePeak Airlines', 'Mansa Pay'];
+// Partenaires locaux (petits contrats) pour les sportifs encore peu connus
+export const LOCAL_BRANDS = ['Banque Horizon', 'Garage Central Auto', 'FitZone Clubs', 'Brasserie du Port', 'Mobilia Télécom', 'Savana Boissons', 'Équipements Kora', 'Assurances Lagune', 'Pharmacie Santé+', 'Restaurant Le Podium'];
 
 export const GOALS = {
   bigclub: 'Jouer dans un grand club',
