@@ -6,6 +6,7 @@ import * as B from './business.js';
 import * as IND from './individual.js';
 import * as E from './engine.js';
 import * as ORG from './org.js';
+import * as AN from './analyst.js';
 import { PHOTOS } from './photos.js';
 import { VERSION } from './version.js';
 import * as SE from './season.js';
@@ -650,7 +651,18 @@ const VIEWS = {
     if (s.role === 'agent') html += `<div class="small muted" style="margin:0 4px 10px">Rémunération : uniquement sa part des commissions (salaires des clients, transferts, primes de signature, sponsoring), sans salaire fixe. Clause de non-sollicitation : s'il part, ses clients restent à l'agence.</div>`;
     html += sec('Carrière') + `<div class="btns">${btn('⬆️ Promouvoir / nommer', 'promoSheet', sid, 'primary')}${btn('📄 Contrat', 'ctSheet', sid)}${!s.course && !s.training ? btn('🎓 Formation', 'courseSheet', sid) : ''}${s.post ? btn('Retirer du poste', 'askUnassign', sid, 'ghost') : ''}</div>`;
     if (cl.length) html += sec('Portefeuille') + `<div class="list">${cl.map((p) => playerItem(p)).join('')}</div>`;
-    if (s.role === 'scout') {
+    if (s.role === 'analyst') {
+      const isBest = AN.best(S)?.id === sid;
+      const last = (S.org?.reports || []).find((r) => r.post === 'an');
+      html += sec('Son travail') + `<div class="card small">${isBest ? '⭐ Analyste principal : c\'est sa note qui fixe la qualité des analyses.' : `Analyste en renfort (l'analyste principal est ${esc(AN.best(S)?.n || '-')}).`}<br><br>
+        • <b>Données de performance</b> : chaque mois, un rapport sur vos clients (forme, notes, blessures, valeur en hausse ou en baisse, bon moment pour transférer, contrats à prolonger, clients mécontents).<br>
+        • <b>Analyse des offres</b> : dans chaque dossier de transfert, contrat, prolongation ou sponsoring, valeur estimée, salaire du marché et avis.<br>
+        • <b>Détection statistique</b> : chaque mois, des joueurs sous-cotés repérés dans les données (une piste par analyste, trois au maximum).<br>
+        • <b>Préparation des négociations</b> : plus de marge obtenue et de meilleurs résultats pour vous, vos agents et vos directeurs.<br>
+        • <b>Rapports des recruteurs</b> plus précis (niveau et potentiel estimés plus serrés).</div>
+        ${last ? `<div class="btns">${btn('📊 Dernier rapport de performance', 'openReport', last.id, 'primary')}</div>` : '<div class="small muted" style="margin:6px 4px">Premier rapport de performance à la fin du mois.</div>'}`;
+    }
+    if (s.role === 'scout' || s.role === 'analyst') {
       const fd = scoutFinds(sid);
       html += sec(`Ses recrues au club (${fd.length})`) + (fd.length ? `<div class="list">${fd.map((p) => playerItem(p)).join('')}</div>` : '<div class="card small muted">Aucun client actuel n\'a été repéré par lui.</div>')
         + `<div class="small muted" style="margin:6px 4px 10px">Joueurs repérés par ${esc(s.n)} et signés par l'agence, encore sous mandat aujourd'hui. Total depuis son arrivée : <b>${s.found || 0}</b> signature(s).</div>`;
@@ -929,6 +941,7 @@ const VIEWS = {
         • <b>Locaux</b> : achetez vos bureaux (plus de loyer) et ouvrez des <b>bureaux régionaux</b> pour couvrir d'autres marchés et loger plus de staff.<br><br>
         • <b>Organisation</b> : nommez un directeur des opérations, un directeur par division, des directeurs marketing, financier et RH, et un responsable par bureau régional (promotion interne ou recrutement). Chaque dossier passe d'abord par le directeur concerné : il l'analyse (niveau, potentiel, salaire, rentabilité sur la durée, valeur de revente, risques), négocie les conditions, puis vous le transmet avec sa recommandation. C'est vous qui décidez. Pour chaque type de dossier, vous choisissez s'il peut décider seul (par défaut : seulement les dossiers basiques). Chaque rapport compare ce qu'il rapporte à ce qu'il coûte. Chaque saison, tenez la <b>réunion annuelle au siège</b> pour choisir la vision.<br><br>
         • <b>Contrats du staff</b> : les agents sont en CDD (renouvelables et négociables), les autres en CDI ; les stagiaires coûtent peu et peuvent être embauchés à la fin de leur stage. Les formations (management, Executive MBA, finance, marketing, négociation) préparent aux promotions.<br><br>
+        • <b>Analystes</b> : rapport mensuel de performance de vos clients (forme, valeur, blessures, bons moments pour transférer), analyse de chaque offre, détection de joueurs sous-cotés et préparation des négociations. Le meilleur analyste fixe la qualité ; chaque analyste en plus ajoute une piste par mois (trois au maximum).<br>
         • <b>Holding et divisions</b> : chaque division a ses comptes ; le siège porte les frais communs ; tout est consolidé dans les finances de l'agence.<br><br>
         Tout est facultatif : c'est votre stratégie.`) +
       q('✉️ Messagerie et dossiers', `L'onglet <b>Messages</b> a deux parties : <b>À décider</b> (les dossiers qui attendent votre réponse) et <b>Messagerie</b> (tout ce qui est arrivé : signatures, transferts, résultats, combats, tournois, convocations…). Touchez un message pour voir le détail et ouvrir la fiche du sportif.`) +
@@ -1026,7 +1039,7 @@ function authBlock(key, scope, sp = null) {
     <div class="list" style="margin-top:6px">${types.map(([t, d]) => { const v = ORG.canDecide(S, key, t); return `<div class="item" data-act="toggleAuth" data-a="${key}|${t}"><div class="av">${v ? '✅' : '📨'}</div><div class="t"><b>${d.name}</b><small class="wrap">${v ? 'Il décide seul' : 'Il analyse, négocie et vous transmet'} · ${d.desc}</small></div></div>`; }).join('')}</div></details>`;
 }
 function staffItem(s) {
-  const cl = s.role === 'agent' ? `note ${staffSkill(s).toFixed(1)} · ${E.agentClients(S, s.id).length}/${E.agentCapacity(s)} clients` : s.role === 'scout' ? `note ${staffSkill(s).toFixed(1)} · ${scoutFinds(s.id).length} recrue(s) au club` : `compétence ${staffSkill(s).toFixed(1)}/20`;
+  const cl = s.role === 'agent' ? `note ${staffSkill(s).toFixed(1)} · ${E.agentClients(S, s.id).length}/${E.agentCapacity(s)} clients` : s.role === 'scout' || s.role === 'analyst' ? `note ${staffSkill(s).toFixed(1)} · ${scoutFinds(s.id).length} recrue(s) au club` : `compétence ${staffSkill(s).toFixed(1)}/20`;
   const ct = s.ct?.t === 'stage' ? '<span class="pill info">stage</span>' : s.ct?.t === 'cdd' ? `<span class="pill ${s.ct.end - S.week <= 10 ? 'bad' : ''}">CDD → ${fmtDate(s.ct.end)}</span>` : '';
   return `<div class="item" data-act="push" data-a="staffd:${s.id}"><div class="av">${ROLES[s.role].icon}<span class="fl">${flag(s.nat)}</span></div>
     <div class="t"><b>${esc(s.n)}${s.course ? ' 🎓' : ''}</b><small>${s.post ? `<b>${esc(ORG.postLabel(s.post))}</b> · ` : ROLES[s.role].exec ? '<span class="neg">sans affectation</span> · ' : ''}${s.level} · ${s.lic.map((l) => SPORTS[l].icon).join('')} · ${cl} ${ct}</small></div>
@@ -1145,6 +1158,7 @@ function apprCard(a) {
     ${p ? `<button class="link" data-act="push" data-a="player:${p.id}">Fiche ›</button>` : ''}</div>
     <p>${esc(a.body)}</p>
     ${(() => { const o = E.playerOpinion(S, a); return o ? `<div class="opinion">${o.icon} <b>Avis de ${esc(p.n.split(' ').slice(-1)[0])}</b> : <b class="${o.cls}">${o.label}</b>${o.why.length ? ` <span class="muted">(${esc(o.why.join(', '))})</span>` : ''}</div>` : ''; })()}
+    ${(() => { const x = AN.offerAnalysis(S, a); return x ? `<details class="ana" open><summary class="small">📊 Analyse de ${esc(x.who)} (analyste)${x.verdict ? ` : <b>${esc(x.verdict)}</b>` : ''}</summary><div class="small muted" style="margin-top:4px">${x.lines.map((l) => esc(l)).join('<br>')}</div></details>` : ''; })()}
     ${a.direct ? `<div class="small" style="margin:-4px 0 6px">📞 <b>${esc(a.direct)}</b> s'adresse directement à vous.</div>` : ''}
     ${a.preneg ? `<div class="small" style="margin:-4px 0 6px">🤝 <b>${esc(a.preneg.who)}</b> a déjà négocié : ${esc(a.preneg.before)} → <b class="pos">${esc(a.preneg.after)}</b>${a.preneg.gain > 0 ? ` (+${money(a.preneg.gain)} pour l'agence)` : ''}. Vous pouvez encore tenter de faire mieux vous-même.</div>` : ''}
     ${a.ana ? `<details class="ana"${a.type === 'report' || a.type === 'transfer' ? ' open' : ''}><summary class="small">🗂️ Analyse de ${esc(a.ana.who)} (${esc(a.ana.post.toLowerCase())}) : <b>${esc(a.ana.label)}</b> — ${esc(a.ana.verdict)}</summary><div class="small muted" style="margin-top:4px">${a.ana.lines.map((l) => esc(l)).join('<br>')}</div></details>` : ''}

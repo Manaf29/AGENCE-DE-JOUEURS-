@@ -7,7 +7,7 @@ import { money, pct, clamp, chance, rand, randi, gauss, sum, monthKey, fmtDate, 
 import { staffSkill, staffSalary, clampShare, agentShareRange, expectedSalary, expectedEarnings, fightPurse, marketValue, leagueById, DEFAULT_LG } from './world.js';
 import * as E from './engine.js';
 
-const ensure = (S) => {
+export const ensure = (S) => {
   S.org = S.org || {};
   const o = S.org;
   o.auth = o.auth || {};
@@ -557,7 +557,7 @@ function runDelegation(S) {
     // Il négocie même une offre qu'il juge trop basse : c'est souvent ce qui la rend acceptable
     if (NEGOTIABLE.has(a.type) && !(a.type === 'transfer' && E.playerWantsMove(S, p, S.clubs[a.data.buyer], a.data.sal) < -0.6)) {
       const before = agencyValue(S, a, a.data);
-      const r = E.preNego(S, a, d.s.a.neg + (goalOf(S, p?.sp) === 'profit' ? 2 : 0) + skillF(coo(S)) * 2);
+      const r = E.preNego(S, a, d.s.a.neg + (goalOf(S, p?.sp) === 'profit' ? 2 : 0) + skillF(coo(S)) * 2 + E.analystNego(S));
       if (r) {
         const gain = agencyValue(S, a, a.data) - before;
         a.preneg = { who: d.s.n, by: d.who, before: E.negoText(a, r.before), after: E.negoText(a, r.after), gain };

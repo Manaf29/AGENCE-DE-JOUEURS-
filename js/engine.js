@@ -6,6 +6,7 @@ import * as SE from './season.js';
 import * as IND from './individual.js';
 import * as BZ from './business.js';
 import * as ORG from './org.js';
+import * as AN from './analyst.js';
 
 // ---------- Accès rapides ----------
 export const city = (S) => CITIES.find((c) => c.id === S.agency.city);
@@ -245,7 +246,7 @@ function signClient(S, p, agentId, viaRival) {
   const scoutId = S.known[p.id]?.by; // le recruteur qui a repéré le joueur
   p.ag = 'P';
   p.mand = { end: S.week + rule.mandateMaxYears * 52, pct: S.agency.comm[p.sp], agent: agentId, since: S.week };
-  if (S.staff[scoutId]?.role === 'scout') { p.mand.scout = scoutId; S.staff[scoutId].found = (S.staff[scoutId].found || 0) + 1; }
+  if (['scout', 'analyst'].includes(S.staff[scoutId]?.role)) { p.mand.scout = scoutId; S.staff[scoutId].found = (S.staff[scoutId].found || 0) + 1; }
   p.sat = randi(66, 78);
   S.known[p.id] = { lo: p.ab, hi: p.ab, plo: Math.max(p.ab, p.pot - 2), phi: p.pot + 2, w: S.week, exact: true };
   S.stats.signed++;
@@ -281,6 +282,7 @@ export function signingBonus(p, sal) {
 export const bonusRate = (S, p) => (p.sp === 'foot' ? transferRate(S, p) : salaryCommissionRate(S, p, p.sal || 0) || COMMISSION_RULES[p.sp].salaryDefault);
 const negoRound = (k, v) => (k === 'fee' ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
 export const negoParty = (S, a) => (a.type === 'sponsor' ? a.data.brand : a.type === 'fight' ? a.data.promoter : S.clubs[a.data.buyer || a.data.club || S.players[a.data.pid]?.club]?.name || 'Le club');
+export const analystNego = (S) => AN.negoSkill(S) / 2;
 export function negoText(a, o) {
   if (a.type === 'transfer') return `${money(o.fee)} d'indemnité · ${money(o.sal)}/an`;
   if (a.type === 'sponsor') return `${money(o.amt)}/an`;
@@ -292,7 +294,7 @@ function negoLimits(S, a) {
   // Après une pré-négociation par un directeur, la marge restante se calcule depuis l'offre d'origine
   const d = a.orig ? { ...a.data, ...a.orig } : a.data; const p = S.players[d.pid];
   const c = S.clubs[d.buyer || d.club || p?.club];
-  const bonus = (c?.rel || 0) / 400 + S.boss.image / 500 + (p && p.form > 3 ? 0.04 : 0) + (a.type === 'fight' && a.data.title ? 0.08 : 0) + (p && a.type !== 'sponsor' && c ? Math.max(0, p.ab - avgSquad(S, c.id)) / 100 : 0);
+  const bonus = AN.negoRoom(S) + (c?.rel || 0) / 400 + S.boss.image / 500 + (p && p.form > 3 ? 0.04 : 0) + (a.type === 'fight' && a.data.title ? 0.08 : 0) + (p && a.type !== 'sponsor' && c ? Math.max(0, p.ab - avgSquad(S, c.id)) / 100 : 0);
   const room = () => 1 + rand(0.06, 0.3) + bonus;
   const lim = {};
   if (a.type === 'transfer') {
@@ -340,7 +342,7 @@ function negoWalk(S, a) {
 function agentNego(S, a, boss = false) {
   const p = S.players[a.data.pid];
   const ag = p?.mand ? S.staff[p.mand.agent] : null;
-  const skill = (ag ? ag.a.neg : 8) + (boss ? 4 + S.boss.image / 10 : 0);
+  const skill = (ag ? ag.a.neg : 8) + (boss ? 4 + S.boss.image / 10 : 0) + AN.negoSkill(S); // préparé par l'analyste
   const lim = negoLimits(S, a);
   const party = negoParty(S, a);
   if (chance(clamp(0.16 - skill / 150, 0.02, 0.15))) { negoWalk(S, a); return { msg: `${ag?.n || 'Votre agent'} a trop tiré sur la corde : ${party} se retire.` }; }
@@ -1367,14 +1369,14 @@ export function networkLead(S, p, h) {
   makeReport(S, p, h);
   pushReport(S, p, h, false, true);
 }
-function pushReport(S, p, sc, follow, lead = false) {
+export function pushReport(S, p, sc, follow, lead = false) {
   const k = S.known[p.id];
   if (S.agency.thresholds.reportAuto > 0 && p.val <= S.agency.thresholds.reportAuto && !follow) {
     const r = startPitch(S, p.id);
     if (r.ok) { addNews(S, `🔭 Délégation : ${sc?.n || 'un recruteur'} a repéré ${p.n} (${p.age} ans), démarchage lancé automatiquement.`, 'info', p.id); return; }
   }
   addApproval(S, {
-    type: 'report', title: `${lead ? 'Piste du réseau' : 'Rapport'} : ${p.n}`, icon: lead ? '📇' : '🔭',
+    type: 'report', title: `${lead === 'data' ? 'Détection statistique' : lead ? 'Piste du réseau' : 'Rapport'} : ${p.n}`, icon: lead === 'data' ? '📊' : lead ? '📇' : '🔭',
     sub: `${p.age} ans · ${clubOf(S, p)?.name || (p.college ? 'Université' : p.ind ? `${POS_LABEL[p.pos] || p.pos}${p.rank ? ` · ${p.rank}e` : ''}` : 'Sans club')}`,
     body: `${sc?.n || 'Votre recruteur'} recommande ${p.n}. Niveau estimé ${k.lo}–${k.hi}, potentiel ${k.plo}–${k.phi}. Valeur ${money(p.val)}. ${p.ag ? `Sous mandat chez ${S.rivals[p.ag].name}.` : 'Sans agent.'}`,
     data: { pid: p.id, scout: sc?.id }, exp: S.week + 4,
@@ -1890,6 +1892,7 @@ function monthly(S, mk) {
   // Marché de l'emploi renouvelé chaque mois
   refreshMarket(S, 'free');
   ORG.monthlyReports(S, k, taxFull - tax);
+  AN.monthly(S, k);
   if (S.dled) for (const kk of Object.keys(S.dled)) if (k - Number(kk) > 36) delete S.dled[kk];
   S.history.push({ k, cash: S.agency.cash, clients: clients(S).length, rep: { ...S.agency.rep } });
   if (S.history.length > 60) S.history.shift();
