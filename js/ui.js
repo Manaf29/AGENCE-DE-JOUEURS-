@@ -1172,7 +1172,7 @@ function apprCard(a) {
     ${a.ana ? `<details class="ana"${a.type === 'report' || a.type === 'transfer' ? ' open' : ''}><summary class="small">🗂️ Analyse de ${esc(a.ana.who)} (${esc(a.ana.post.toLowerCase())}) : <b>${esc(a.ana.label)}</b> — ${esc(a.ana.verdict)}</summary><div class="small muted" style="margin-top:4px">${a.ana.lines.map((l) => esc(l)).join('<br>')}</div></details>` : ''}
     ${commBlock(E.commPreview(S, a.type, p, a.neg ? { ...a.data, ...a.neg.cur } : a.data))}
     ${a.neg ? `<div class="small" style="margin:-4px 0 6px"><b>Négociation en cours</b> · offre actuelle : ${esc(E.negoText(a, a.neg.cur))}${a.neg.last ? ' (dernière offre)' : ''}</div>` : ''}
-    <div class="btns">${a.neg ? btn('🤝 Reprendre la négociation', 'negoOpen', a.id, 'primary') : ''}${a.options.filter((o) => !(a.neg && o.k === 'boss')).map((o) => btn(o.label, 'appr', `${a.id}|${o.k}`, o.style, (o.ap && S.boss.ap < o.ap) || S.boss.vacation > 0)).join('')}</div>
+    <div class="btns">${a.neg ? btn('🤝 Reprendre la négociation', 'negoOpen', a.id, 'primary') : ''}${a.type === 'report' && S.players[a.data.pid] && S.players[a.data.pid].ag !== 'P' && !S.pitches.some((x) => x.pid === a.data.pid) ? btn('👤 Choisir l\'agent', 'pitchPick', a.data.pid) : ''}${a.options.filter((o) => !(a.neg && o.k === 'boss')).map((o) => btn(o.label, 'appr', `${a.id}|${o.k}`, o.style, (o.ap && S.boss.ap < o.ap) || S.boss.vacation > 0)).join('')}</div>
     ${S.boss.vacation > 0 ? '<div class="small muted" style="margin-top:6px">🌴 Vous êtes en vacances : le dossier attendra ou recevra la décision par défaut.</div>' : ''}
   </div>`;
 }
@@ -1352,7 +1352,7 @@ const A = {
     if (!ags.length) return toast(`Aucun agent licencié en ${SPORTS[p.sp].name}.`);
     sheet(`<h2>Démarcher ${esc(p.n)}</h2><div class="small muted" style="margin-bottom:8px">Choisissez l'agent qui rencontrera le joueur et sa famille.</div><div class="list">${ags.map((s) => {
       const ch = Math.round(E.pitchChance(S, { pid, agent: s.id, boss: false }) * 100);
-      return `<div class="item" data-act="doPitch" data-a="${pid}|${s.id}"><div class="av">🤝</div><div class="t"><b>${esc(s.n)}</b><small>${S.pitches.filter((x) => x.agent === s.id).length}/3 démarchages · ${E.agentClients(S, s.id).length} clients</small></div><div class="r"><b>${ch} %</b><small>chance</small></div></div>`;
+      return `<div class="item" data-act="doPitch" data-a="${pid}|${s.id}"><div class="av">🤝</div><div class="t"><b>${esc(s.n)}</b><small>${S.pitches.filter((x) => x.agent === s.id).length}/3 démarchages · ${E.agentClients(S, s.id).length}/${E.agentCapacity(s)} clients</small></div><div class="r"><b>${ch} %</b><small>chance</small></div></div>`;
     }).join('')}</div><div class="small muted">Accompagner l'agent (1 PA) ajoute environ 15 points de chance.</div>`);
   },
   doPitch(arg) { const [pid, sid] = arg.split('|'); const r = E.startPitch(S, pid, sid); closeSheet(); toast(r.msg); render(); },

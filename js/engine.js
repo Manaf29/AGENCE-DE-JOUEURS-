@@ -1,7 +1,7 @@
 // Moteur de simulation hebdomadaire : matchs, détection, démarchage, marché, finances, événements.
 import { CITIES, OFFICES, COMMISSION_RULES, BRANDS, LOCAL_BRANDS, PERSONALITIES, ROLES, GOALS, PURCHASES, VACATIONS, SPORTS, NAT_LABEL, INVESTMENTS, SPORT_IDS, TEAM_SPORTS, LEAGUES, POS_LABEL } from './data.js';
 import { rand, randi, pick, chance, clamp, gauss, weightedPick, shuffle, sum, weekOfYear, seasonOf, monthKey, money, pct, fmtMonthKey, fmtDate } from './util.js';
-import { clampShare, agentShareRange, leagueById, marketValue, expectedSalary, expectedEarnings, genStaff, staffSkill, staffSalary, nextId, genYouth, genCollegeProspect, seasonEndWeek, buildLeagues, genFreePool, addMissingRivals, assignRivalAgents, DEFAULT_LG } from './world.js';
+import { clampShare, agentShareRange, isTopAgent, leagueById, marketValue, expectedSalary, expectedEarnings, genStaff, staffSkill, staffSalary, nextId, genYouth, genCollegeProspect, seasonEndWeek, buildLeagues, genFreePool, addMissingRivals, assignRivalAgents, DEFAULT_LG } from './world.js';
 import * as SE from './season.js';
 import * as IND from './individual.js';
 import * as BZ from './business.js';
@@ -16,7 +16,10 @@ export const staffList = (S, role) => Object.values(S.staff).filter((s) => !role
 export const clubOf = (S, p) => (p.club ? S.clubs[p.club] : null);
 export const leagueOf = (S, p) => (p.club ? leagueById[S.clubs[p.club].lg] : p.lg ? leagueById[p.lg] : null);
 export const agentClients = (S, sid) => clients(S).filter((p) => p.mand?.agent === sid);
-export const agentCapacity = (s) => 5 + Math.round(s.a.rig / 4) + (s.level === 'senior' ? 2 : 0);
+// Portefeuille d'un agent : 10 clients par défaut ; les agents confirmés et rigoureux montent
+// jusqu'à 13, les meilleurs (seniors au sommet) jusqu'à 15. Stagiaires : 4.
+export const agentCapacity = (s) => (s.ct?.t === 'stage' ? 4
+  : 10 + (s.level === 'senior' ? 2 : s.level === 'confirmé' ? 1 : 0) + clamp(Math.round((s.a.rig - 10) / 4), 0, 2) + (isTopAgent(s) ? 1 : 0));
 export const ownerName = (S, ag) => (ag === 'P' ? S.agency.name : ag ? S.rivals[ag]?.name : null);
 
 export function agencyRep(S, sport) {
@@ -209,6 +212,20 @@ function bestAgentFor(S, sport, excludeBusy = true) {
   }).sort((a, b) => b.score - a.score)[0].s;
 }
 
+// Démarchage lancé (depuis la fiche, un message ou la délégation) : les rapports et conflits
+// encore en attente sur ce joueur n'ont plus lieu d'être
+export function clearPitchMail(S, pid) {
+  S.approvals = S.approvals.filter((x) => !(x.data?.pid === pid && (x.type === 'report' || x.type === 'conflict')));
+}
+// Une offre acceptée pour un joueur : les autres offres en attente sur lui sont rejetées
+function rejectOtherOffers(S, pid, club) {
+  const others = S.approvals.filter((x) => (x.data?.buyer || x.data?.club) !== club && x.data?.pid === pid && ['transfer', 'contract', 'renewal'].includes(x.type));
+  if (!others.length) return;
+  S.approvals = S.approvals.filter((x) => !others.includes(x));
+  const p = S.players[pid];
+  const names = [...new Set(others.map((x) => negoParty(S, x)))].join(', ');
+  addNews(S, `🗂️ ${p?.n || 'Joueur'} : ${others.length > 1 ? `${others.length} autres offres rejetées` : 'autre offre rejetée'} automatiquement (${names}).`, 'info', pid);
+}
 export function startPitch(S, pid, agentId, viaBoss = false) {
   const p = S.players[pid];
   if (!p || p.ag === 'P' || S.pitches.some((x) => x.pid === pid)) return { ok: false, msg: 'Déjà en cours ou déjà client.' };
@@ -217,6 +234,7 @@ export function startPitch(S, pid, agentId, viaBoss = false) {
   if (!agent) return { ok: false, msg: `Aucun agent licencié en ${SPORTS[p.sp].name}.` };
   if (S.pitches.filter((x) => x.agent === agent.id).length >= 3) return { ok: false, msg: `${agent.n} a déjà 3 démarchages en cours.` };
   S.pitches.push({ pid, agent: agent.id, weeks: randi(1, 3), boss: viaBoss, start: S.week });
+  clearPitchMail(S, pid);
   return { ok: true, msg: `${agent.n} part rencontrer ${p.n} et sa famille.` };
 }
 
@@ -479,6 +497,7 @@ function doTransfer(S, p, buyerId, fee, sal, years) {
   const to = S.clubs[buyerId];
   if (p.club && (p.st?.m || p.capsS)) SE.closeStint(S, p, seasonOf(S.week));
   p.joined = S.week;
+  if (p.ag === 'P') rejectOtherOffers(S, p.id, buyerId);
   // Montant du transfert affiché dans l'historique (0 = arrivé libre ; rien pour une draft)
   // (-1 = échange entre clubs sans indemnité, courant hors football)
   if (fee > 0) p.inFee = fee; else if (from) p.inFee = -1; else if (!p.college) p.inFee = 0; else delete p.inFee;
@@ -501,7 +520,11 @@ function doTransfer(S, p, buyerId, fee, sal, years) {
 const HANDLERS = {
   report(S, a, opt) {
     const p = S.players[a.data.pid];
-    if (opt === 'pitch') { const r = startPitch(S, p.id); return { msg: r.msg, keep: !r.ok }; }
+    if (opt === 'pitch') {
+      if (S.pitches.some((x) => x.pid === p.id)) return { msg: `Un démarchage est déjà en cours pour ${p.n} : dossier retiré.` };
+      if (p.ag === 'P') return { msg: `${p.n} est déjà client : dossier retiré.` };
+      const r = startPitch(S, p.id, a.data.agent); return { msg: r.msg, keep: !r.ok };
+    }
     if (opt === 'follow') {
       S.scoutRequests = S.scoutRequests || [];
       S.scoutRequests.push({ pid: p.id, scout: a.data.scout, weeks: 1, follow: true });

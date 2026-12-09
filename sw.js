@@ -1,5 +1,5 @@
 // Service worker : le jeu fonctionne hors ligne, mais charge toujours la dernière version quand il y a du réseau.
-const CACHE = 'mandat-v16';
+const CACHE = 'mandat-v17';
 const FILES = ['./', './index.html', './css/style.css', './js/main.js', './js/version.js', './js/ui.js', './js/engine.js', './js/world.js', './js/data.js', './js/util.js', './js/realdata.js', './js/realdata2.js', './js/individual.js', './js/business.js', './js/org.js', './js/analyst.js', './js/season.js', './js/photos.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
