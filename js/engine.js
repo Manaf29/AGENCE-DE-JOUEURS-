@@ -269,7 +269,7 @@ export function releaseClient(S, p, reason = '', toRival = null) {
 // ---------- Négociations ----------
 // Le club (ou la marque) a une limite cachée. On peut la chercher en plusieurs allers-retours ;
 // trop demander ou trop insister fait claquer la porte.
-const NEGO_KEYS = { transfer: ['fee', 'sal'], contract: ['sal', 'bonus'], renewal: ['sal'], sponsor: ['amt'], fight: ['purse'] };
+const NEGO_KEYS = { transfer: ['fee', 'sal'], contract: ['sal', 'bonus'], renewal: ['sal'], sponsor: ['amt', 'years'], fight: ['purse'] };
 // Champs négociables présents dans ce dossier (les anciens dossiers n'ont pas de prime de signature)
 const nKeys = (a) => (NEGO_KEYS[a.type] || []).filter((k) => a.data[k] != null);
 // Prime de signature d'un joueur libre : elle compense l'absence d'indemnité de transfert.
@@ -280,12 +280,12 @@ export function signingBonus(p, sal) {
 }
 // Taux de commission de l'agence sur une prime de signature
 export const bonusRate = (S, p) => (p.sp === 'foot' ? transferRate(S, p) : salaryCommissionRate(S, p, p.sal || 0) || COMMISSION_RULES[p.sp].salaryDefault);
-const negoRound = (k, v) => (k === 'fee' ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
+const negoRound = (k, v) => (k === 'years' ? clamp(Math.round(v), 1, 5) : k === 'fee' ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
 export const negoParty = (S, a) => (a.type === 'sponsor' ? a.data.brand : a.type === 'fight' ? a.data.promoter : S.clubs[a.data.buyer || a.data.club || S.players[a.data.pid]?.club]?.name || 'Le club');
 export const analystNego = (S) => AN.negoSkill(S) / 2;
 export function negoText(a, o) {
   if (a.type === 'transfer') return `${money(o.fee)} d'indemnité · ${money(o.sal)}/an`;
-  if (a.type === 'sponsor') return `${money(o.amt)}/an`;
+  if (a.type === 'sponsor') return `${money(o.amt)}/an · ${o.years || 1} an${(o.years || 1) > 1 ? 's' : ''}`;
   if (a.type === 'fight') return `${money(o.purse)} de bourse`;
   if (a.type === 'contract' && o.bonus != null) return `${money(o.sal)}/an · prime ${money(o.bonus)}`;
   return `${money(o.sal)}/an`;
@@ -300,7 +300,12 @@ function negoLimits(S, a) {
   if (a.type === 'transfer') {
     lim.fee = negoRound('fee', Math.max(d.fee * room(), Math.min(p.val * rand(0.95, 1.25), d.fee * 1.7)));
     lim.sal = negoRound('sal', d.sal * room());
-  } else if (a.type === 'sponsor') lim.amt = negoRound('amt', d.amt * (room() + 0.1));
+  } else if (a.type === 'sponsor') {
+    lim.amt = negoRound('amt', d.amt * (room() + 0.1));
+    // La marque accepte d'allonger un peu l'engagement, davantage pour un joueur très médiatique
+    const yrs = d.years || 1;
+    lim.years = clamp(yrs + randi(0, 2) + ((p ? fameOf(S, p) : 0) > 70 ? 1 : 0), yrs, 5);
+  }
   else if (a.type === 'fight') lim.purse = negoRound('purse', d.purse * room());
   else lim.sal = negoRound('sal', d.sal * room());
   if (a.type === 'contract' && d.bonus != null) lim.bonus = negoRound('bonus', d.bonus * (room() + 0.15));

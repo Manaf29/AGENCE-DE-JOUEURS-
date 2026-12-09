@@ -1122,27 +1122,29 @@ function negoSheet(aid) {
   const N = a.neg; const p = S.players[a.data.pid];
   const party = E.negoParty(S, a);
   negUI = { aid, ask: {} };
-  const info = { fee: ['Indemnité de transfert', 10000], sal: ['Salaire annuel du joueur', 1000], amt: ['Montant annuel du contrat', 1000], purse: ['Bourse du combat', 1000], bonus: ['Prime de signature', 1000] };
+  const info = { fee: ['Indemnité de transfert', 10000], sal: ['Salaire annuel du joueur', 1000], amt: ['Montant annuel du contrat', 1000], purse: ['Bourse du combat', 1000], bonus: ['Prime de signature', 1000], years: ['Durée du contrat', 1] };
   const ref = a.type === 'fight' ? `Bourse habituelle à son niveau : <b>${money(fightPurse(p))}</b>${a.data.title ? ' · combat pour le titre' : ''}` : a.type === 'transfer' ? `Valeur marchande : <b>${money(p.val)}</b> · salaire actuel : <b>${money(p.sal)}</b>/an` : a.type === 'sponsor' ? `Notre commission : ${pct(S.agency.comm.sponsor)}` : p ? `Salaire actuel : <b>${p.sal ? money(p.sal) + '/an' : 'aucun'}</b>` : '';
   const sliders = Object.keys(N.cur).map((k) => {
     const cur = N.cur[k];
-    const max = Math.max(cur * 1.6, k === 'fee' ? (p?.val || 0) * 1.5 : 0);
-    const v = Math.round(cur * 1.1 / info[k][1]) * info[k][1];
+    const yrs = k === 'years';
+    const max = yrs ? Math.max(5, cur) : Math.max(cur * 1.6, k === 'fee' ? (p?.val || 0) * 1.5 : 0);
+    const v = yrs ? Math.min(5, cur + 1) : Math.round(cur * 1.1 / info[k][1]) * info[k][1];
     negUI.ask[k] = v;
-    return `<div class="negk"><span>${info[k][0]}</span><b id="nv-${k}">${money(v)}</b></div>
+    return `<div class="negk"><span>${info[k][0]}</span><b id="nv-${k}">${negFmt(k, v)}</b></div>
       <input type="range" min="${cur}" max="${Math.round(max)}" step="${info[k][1]}" value="${v}" data-in="neg:${k}">
-      <div class="small muted">Leur offre : ${money(cur)} · demander +${pct(0.1)} par défaut</div>`;
+      <div class="small muted">Leur offre : ${negFmt(k, cur)} · ${yrs ? 'un engagement plus long sécurise vos commissions' : `demander +${pct(0.1)} par défaut`}</div>`;
   }).join('');
   sheet(`<h2>🤝 Négociation avec ${esc(party)}</h2>
     <div class="small muted">${p ? `${esc(p.n)} · ` : ''}${ref}</div>
     <div class="nlog">${N.log.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
     ${N.last ? '<div class="small neg" style="margin-bottom:6px">⚠️ C\'est leur dernière offre : une nouvelle demande au-dessus risque de tout faire capoter.</div>' : '<div class="small muted">Demandez plus et voyez leur réaction. Trop gourmand ou trop insistant : ils quittent la table.</div>'}
     ${sliders}
-    <div class="small muted" style="margin-top:10px">Si le club accepte cette demande :</div>
+    <div class="small muted" style="margin-top:10px">Si ${a.type === 'sponsor' ? 'la marque' : a.type === 'fight' ? 'le promoteur' : 'le club'} accepte cette demande :</div>
     ${commBlock(E.commPreview(S, a.type, p, { ...a.data, ...negUI.ask }), 'nego-comm')}
     <div class="btns">${btn('📤 Proposer', 'negoSend', aid, 'primary')}${btn(`✅ Accepter leur offre`, 'negoAccept', aid)}</div>
     <div class="btns">${btn('Plus tard', 'closeSheet', '', 'ghost')}${btn('Refuser l\'offre', 'negoRefuse', aid, 'danger')}</div>`);
 }
+const negFmt = (k, v) => (k === 'years' ? `${v} an${v > 1 ? 's' : ''}` : money(v));
 let negUI = { aid: null, ask: {} };
 let invAmt = 0;
 let divAmt = 0;
@@ -1581,7 +1583,7 @@ export function init() {
     if (e.type === 'input' && el.tagName === 'SELECT') return;
     const k = el.dataset.in;
     if (k.startsWith('th:')) { const key = k.slice(3); S.agency.thresholds[key] = key === 'renewAuto' ? el.value === 'true' : Number(el.value); save(); return; }
-    if (k.startsWith('neg:')) { const key = k.slice(4); negUI.ask[key] = Number(el.value); const lab = document.getElementById(`nv-${key}`); if (lab) lab.textContent = money(Number(el.value));
+    if (k.startsWith('neg:')) { const key = k.slice(4); negUI.ask[key] = Number(el.value); const lab = document.getElementById(`nv-${key}`); if (lab) lab.textContent = negFmt(key, Number(el.value));
       const a = S.approvals.find((x) => x.id === negUI.aid); const box = document.getElementById('nego-comm');
       if (a && box) box.outerHTML = commBlock(E.commPreview(S, a.type, S.players[a.data.pid], { ...a.data, ...negUI.ask }), 'nego-comm');
       return; }
