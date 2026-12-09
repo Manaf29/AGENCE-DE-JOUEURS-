@@ -1097,7 +1097,7 @@ HIST_COLS.mma = HIST_COLS.boxe;
 function historyBlock(p) {
   const rows = (p.hist || []).slice().reverse();
   const cy = SPORTS[p.sp].cy != null;
-  const cur = { s: cy ? SE.cyYear(p.sp, S.week) : Number(seasonLabel(S.week).slice(0, 4)), y: cy ? 1 : 0, c: p.club, lg: p.lg, m: p.st.m, g: p.st.g, a: p.st.a, r: p.st.r, pts: p.st.pts, e: p.st.e, cap: p.capsS || 0, now: true };
+  const cur = { s: cy ? SE.cyYear(p.sp, S.week) : Number(seasonLabel(S.week).slice(0, 4)), y: cy ? 1 : 0, c: p.club, lg: p.lg, m: p.st.m, g: p.st.g, a: p.st.a, r: p.st.r, pts: p.st.pts, e: p.st.e, cap: p.capsS || 0, f: p.inFee, now: true };
   const all = (p.club || cur.m || p.ind) ? [cur, ...rows] : rows;
   let html = sec('Historique saison par saison');
   if (!all.length) return html + '<div class="card small muted">Pas encore d\'historique.</div>';
@@ -1105,7 +1105,7 @@ function historyBlock(p) {
   const rated = !p.ind;
   const team = (h) => (h.c ? esc(S.clubs[h.c]?.name || '?') : h.lg ? esc(leagueById[h.lg]?.name || h.lg) : p.sp === 'auto' ? 'Sans volant' : 'Sans club');
   html += `<div class="card" style="padding:6px 10px;overflow-x:auto"><table class="tbl"><tr><th>Saison</th><th style="text-align:left">${p.ind ? 'Circuit' : p.sp === 'auto' ? 'Écurie' : 'Club'}</th><th>${p.ind ? (SPORTS[p.sp].combat ? 'C' : 'MJ') : p.sp === 'auto' ? 'GP' : 'MJ'}</th>${cols.map(([l]) => `<th>${l}</th>`).join('')}${rated ? '<th>Note</th>' : ''}${p.sp === 'foot' || p.sp === 'bask' ? '<th>Sél.</th>' : ''}</tr>
-    ${all.map((h) => `<tr ${h.c ? `class="tap" data-act="push" data-a="club:${h.c}"` : ''}><td>${h.y || cy ? String(h.s) : `${String(h.s).slice(2)}-${String(h.s + 1).slice(2)}`}${h.now ? '*' : ''}</td><td class="c">${team(h)}</td><td>${h.m}</td>${cols.map(([, f]) => `<td>${f(h)}</td>`).join('')}${rated ? `<td>${h.m ? (h.r / h.m).toFixed(1) : '—'}</td>` : ''}${p.sp === 'foot' || p.sp === 'bask' ? `<td>${h.cap || ''}</td>` : ''}</tr>`).join('')}
+    ${all.map((h) => `<tr ${h.c ? `class="tap" data-act="push" data-a="club:${h.c}"` : ''}><td>${h.y || cy ? String(h.s) : `${String(h.s).slice(2)}-${String(h.s + 1).slice(2)}`}${h.now ? '*' : ''}</td><td class="c">${team(h)}${h.f != null && h.c ? ` <span class="pill ${h.f > 0 ? 'gold' : ''}" style="font-size:10px;padding:1px 5px">${h.f > 0 ? money(h.f) : h.f < 0 ? 'échange' : 'libre'}</span>` : ''}</td><td>${h.m}</td>${cols.map(([, f]) => `<td>${f(h)}</td>`).join('')}${rated ? `<td>${h.m ? (h.r / h.m).toFixed(1) : '—'}</td>` : ''}${p.sp === 'foot' || p.sp === 'bask' ? `<td>${h.cap || ''}</td>` : ''}</tr>`).join('')}
   </table><div class="small muted" style="margin:6px 0 2px">* saison en cours.${p.sp === 'foot' || p.sp === 'bask' ? ' Sél. = matchs avec la sélection.' : ''}</div></div>`;
   if (p.intl?.caps) html += `<div class="card small">🌍 <b>${NAT_LABEL[p.nat] || p.nat}</b> : ${p.intl.caps} sélection(s)${p.sp === 'foot' ? `, ${p.intl.g} but(s)` : ''} depuis le début de la partie. Dernière convocation : ${fmtDate(p.intl.last)}.</div>`;
   if (p.titles?.length) html += `<div class="card small">🏆 <b>Palmarès</b> : ${p.titles.slice(-30).map(esc).join(' · ')}</div>`;
@@ -1128,11 +1128,16 @@ function negoSheet(aid) {
     const cur = N.cur[k];
     const yrs = k === 'years';
     const max = yrs ? Math.max(5, cur) : Math.max(cur * 1.6, k === 'fee' ? (p?.val || 0) * 1.5 : 0);
-    const v = yrs ? Math.min(5, cur + 1) : Math.round(cur * 1.1 / info[k][1]) * info[k][1];
+    const spons = a.type === 'sponsor';
+    const v = yrs ? (spons ? Math.min(5, cur + 1) : cur) : Math.round(cur * 1.1 / info[k][1]) * info[k][1];
     negUI.ask[k] = v;
+    const yHint = spons ? 'un engagement plus long sécurise vos commissions'
+      : p && p.age >= 31 ? 'à son âge, un contrat long le met à l\'abri ; le club préfère court'
+      : p && p.age <= 24 ? 'plus court : il pourra rebondir plus vite ; plus long : sécurité et commissions'
+      : 'plus long : sécurité et commissions ; plus court : libre plus tôt';
     return `<div class="negk"><span>${info[k][0]}</span><b id="nv-${k}">${negFmt(k, v)}</b></div>
-      <input type="range" min="${cur}" max="${Math.round(max)}" step="${info[k][1]}" value="${v}" data-in="neg:${k}">
-      <div class="small muted">Leur offre : ${negFmt(k, cur)} · ${yrs ? 'un engagement plus long sécurise vos commissions' : `demander +${pct(0.1)} par défaut`}</div>`;
+      <input type="range" min="${yrs && !spons ? 1 : cur}" max="${Math.round(max)}" step="${info[k][1]}" value="${v}" data-in="neg:${k}">
+      <div class="small muted">Leur offre : ${negFmt(k, cur)} · ${yrs ? yHint : `demander +${pct(0.1)} par défaut`}</div>`;
   }).join('');
   sheet(`<h2>🤝 Négociation avec ${esc(party)}</h2>
     <div class="small muted">${p ? `${esc(p.n)} · ` : ''}${ref}</div>

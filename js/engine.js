@@ -269,7 +269,7 @@ export function releaseClient(S, p, reason = '', toRival = null) {
 // ---------- Négociations ----------
 // Le club (ou la marque) a une limite cachée. On peut la chercher en plusieurs allers-retours ;
 // trop demander ou trop insister fait claquer la porte.
-const NEGO_KEYS = { transfer: ['fee', 'sal'], contract: ['sal', 'bonus'], renewal: ['sal'], sponsor: ['amt', 'years'], fight: ['purse'] };
+const NEGO_KEYS = { transfer: ['fee', 'sal', 'years'], contract: ['sal', 'bonus', 'years'], renewal: ['sal', 'years'], sponsor: ['amt', 'years'], fight: ['purse'] };
 // Champs négociables présents dans ce dossier (les anciens dossiers n'ont pas de prime de signature)
 const nKeys = (a) => (NEGO_KEYS[a.type] || []).filter((k) => a.data[k] != null);
 // Prime de signature d'un joueur libre : elle compense l'absence d'indemnité de transfert.
@@ -283,12 +283,13 @@ export const bonusRate = (S, p) => (p.sp === 'foot' ? transferRate(S, p) : salar
 const negoRound = (k, v) => (k === 'years' ? clamp(Math.round(v), 1, 5) : k === 'fee' ? Math.round(v / 10000) * 10000 : Math.round(v / 1000) * 1000);
 export const negoParty = (S, a) => (a.type === 'sponsor' ? a.data.brand : a.type === 'fight' ? a.data.promoter : S.clubs[a.data.buyer || a.data.club || S.players[a.data.pid]?.club]?.name || 'Le club');
 export const analystNego = (S) => AN.negoSkill(S) / 2;
+const yrsText = (o) => (o.years ? ` · ${o.years} an${o.years > 1 ? 's' : ''}` : '');
 export function negoText(a, o) {
-  if (a.type === 'transfer') return `${money(o.fee)} d'indemnité · ${money(o.sal)}/an`;
-  if (a.type === 'sponsor') return `${money(o.amt)}/an · ${o.years || 1} an${(o.years || 1) > 1 ? 's' : ''}`;
+  if (a.type === 'transfer') return `${money(o.fee)} d'indemnité · ${money(o.sal)}/an${yrsText(o)}`;
+  if (a.type === 'sponsor') return `${money(o.amt)}/an${yrsText(o)}`;
   if (a.type === 'fight') return `${money(o.purse)} de bourse`;
-  if (a.type === 'contract' && o.bonus != null) return `${money(o.sal)}/an · prime ${money(o.bonus)}`;
-  return `${money(o.sal)}/an`;
+  if (a.type === 'contract' && o.bonus != null) return `${money(o.sal)}/an · prime ${money(o.bonus)}${yrsText(o)}`;
+  return `${money(o.sal)}/an${yrsText(o)}`;
 }
 function negoLimits(S, a) {
   // Après une pré-négociation par un directeur, la marge restante se calcule depuis l'offre d'origine
@@ -309,7 +310,21 @@ function negoLimits(S, a) {
   else if (a.type === 'fight') lim.purse = negoRound('purse', d.purse * room());
   else lim.sal = negoRound('sal', d.sal * room());
   if (a.type === 'contract' && d.bonus != null) lim.bonus = negoRound('bonus', d.bonus * (room() + 0.15));
+  // Durée d'un contrat de joueur : le club accepte une fourchette autour de son offre.
+  // Il allonge volontiers pour un jeune talent, rechigne pour un joueur âgé ; après une
+  // indemnité de transfert, il refuse un engagement trop court.
+  if (a.type !== 'sponsor' && d.years != null && p) {
+    const y = d.years;
+    const up = randi(0, 2) + (p.age <= 24 ? 1 : 0) - (p.age >= 31 ? 1 : 0) - (p.age >= 34 ? 1 : 0);
+    lim.years = clamp(y + up, y, p.age >= 34 ? Math.max(y, 2) : 5);
+  }
   if (a.orig) for (const k of Object.keys(lim)) lim[k] = Math.max(lim[k], a.data[k]);
+  // Durée minimale acceptée (on peut aussi demander plus court que leur offre)
+  if (lim.years != null) {
+    const y = d.years;
+    lim.yearsLo = a.type === 'sponsor' ? Math.min(y, a.data.years) : Math.max(1, y - (a.type === 'transfer' ? 1 : 2) - (p && p.age >= 31 ? 1 : 0));
+    lim.yearsLo = Math.min(lim.yearsLo, a.data.years, y);
+  }
   return lim;
 }
 // Pré-négociation par un directeur avant de transmettre le dossier au PDG (sans risque de rupture :
@@ -374,15 +389,22 @@ export function negoPropose(S, aid, ask) {
   const N = a?.neg;
   if (!N) return { msg: 'Négociation introuvable.', done: true };
   const keys = Object.keys(N.cur);
-  for (const k of keys) ask[k] = negoRound(k, Math.max(Number(ask[k]) || 0, N.cur[k]));
+  const lo = N.lim.yearsLo ?? N.cur.years;
+  for (const k of keys) ask[k] = k === 'years' ? negoRound(k, clamp(Number(ask[k]) || N.cur[k], 1, 5)) : negoRound(k, Math.max(Number(ask[k]) || 0, N.cur[k]));
+  const fits = (k) => (k === 'years' ? ask[k] <= N.lim[k] && ask[k] >= lo : ask[k] <= N.lim[k]);
+  const over = (k) => (k === 'years' ? (ask[k] > N.lim[k] ? ask[k] / N.lim[k] - 1 : ask[k] < lo ? lo / ask[k] - 1 : 0) * 0.5 : ask[k] / N.lim[k] - 1);
   N.log.push(`Vous demandez : ${negoText(a, ask)}.`);
   const party = negoParty(S, a);
-  if (keys.every((k) => ask[k] <= N.lim[k])) return negoClose(S, a, ask, `✅ ${party} accepte vos conditions : ${negoText(a, ask)}.`);
-  const excess = Math.max(...keys.map((k) => ask[k] / N.lim[k] - 1));
+  if (keys.every(fits)) return negoClose(S, a, ask, `✅ ${party} accepte vos conditions : ${negoText(a, ask)}.`);
+  const excess = Math.max(...keys.map(over));
   const walkP = 0.04 + Math.max(0, excess) * 1.1 + N.round * 0.06 + (N.last ? 0.55 : 0);
   if (chance(walkP)) { negoWalk(S, a); return { done: true, msg: `❌ ${party} trouve vos exigences excessives et quitte la table.` }; }
   const nc = {};
-  for (const k of keys) nc[k] = ask[k] <= N.lim[k] ? ask[k] : negoRound(k, N.cur[k] + (N.lim[k] - N.cur[k]) * rand(0.45, 0.8));
+  for (const k of keys) {
+    if (fits(k)) nc[k] = ask[k];
+    else if (k === 'years') { const b = ask[k] > N.lim[k] ? N.lim[k] : lo; nc[k] = negoRound(k, N.cur[k] + (b - N.cur[k]) * rand(0.5, 1)); }
+    else nc[k] = negoRound(k, N.cur[k] + (N.lim[k] - N.cur[k]) * rand(0.45, 0.8));
+  }
   N.cur = nc; N.round++;
   if (N.round >= N.pat) N.last = true;
   N.log.push(`${N.last ? '⚠️ Dernière offre' : 'Contre-proposition'} de ${party} : ${negoText(a, nc)}.`);
@@ -457,6 +479,9 @@ function doTransfer(S, p, buyerId, fee, sal, years) {
   const to = S.clubs[buyerId];
   if (p.club && (p.st?.m || p.capsS)) SE.closeStint(S, p, seasonOf(S.week));
   p.joined = S.week;
+  // Montant du transfert affiché dans l'historique (0 = arrivé libre ; rien pour une draft)
+  // (-1 = échange entre clubs sans indemnité, courant hors football)
+  if (fee > 0) p.inFee = fee; else if (from) p.inFee = -1; else if (!p.college) p.inFee = 0; else delete p.inFee;
   p.club = buyerId; p.sal = Math.round(sal / 1000) * 1000; p.cEnd = contractEnd(S, p, years); p.wantsMove = false; p.college = false;
   p.val = marketValue(p, S);
   if (p.ag === 'P') {
@@ -1061,7 +1086,7 @@ function yearEnd(S, sports, histSeason) {
     const sq = counts[c.id] || [];
     for (let i = sq.length; i < squad; i++) genYouth(S, c.lg, c.id);
     if (lg.sport !== 'auto' && sq.length > squad + 5) {
-      for (const p of sq.filter((x) => x.ag !== 'P').sort((a, b) => a.ab - b.ab).slice(0, sq.length - squad - 3)) { p.club = null; p.sal = 0; p.cEnd = 0; p.val = marketValue(p, S); }
+      for (const p of sq.filter((x) => x.ag !== 'P').sort((a, b) => a.ab - b.ab).slice(0, sq.length - squad - 3)) { p.club = null; p.sal = 0; p.cEnd = 0; delete p.inFee; p.val = marketValue(p, S); }
     }
   }
   // Les sportifs libres sans perspective quittent le circuit professionnel
@@ -1646,7 +1671,7 @@ function runContracts(S) {
       if (keep) { p.cEnd = contractEnd(S, p, randi(1, 4)); continue; }
       const c = clubOf(S, p);
       if (p.ag === 'P') addNews(S, `🆓 ${p.n} arrive en fin de contrat avec ${c.name} : il est libre.`, 'info', p.id);
-      p.club = null; p.sal = 0; p.noRenew = false;
+      p.club = null; p.sal = 0; p.noRenew = false; delete p.inFee;
       p.val = marketValue(p, S);
     }
   }

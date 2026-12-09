@@ -473,7 +473,8 @@ export function closeStint(S, p, season) {
   if (!p.club && !st.m && !p.capsS) { if (p.ind) p.st = { m: 0, g: 0, a: 0, r: 0, pts: 0, e: 0 }; return; }
   p.hist = p.hist || [];
   const cy = SPORTS[p.sp].cy != null;
-  p.hist.push({ s: season, ...(cy ? { y: 1 } : {}), c: p.club, ...(p.ind ? { lg: p.lg, e: Math.round(st.e || 0) } : {}), m: st.m || 0, g: st.g || 0, a: st.a || 0, r: Math.round((st.r || 0) * 10) / 10, pts: st.pts || 0, cap: p.capsS || 0 });
+  p.hist.push({ s: season, ...(cy ? { y: 1 } : {}), c: p.club, ...(p.ind ? { lg: p.lg, e: Math.round(st.e || 0) } : {}), m: st.m || 0, g: st.g || 0, a: st.a || 0, r: Math.round((st.r || 0) * 10) / 10, pts: st.pts || 0, cap: p.capsS || 0, ...(p.inFee != null && p.club ? { f: p.inFee } : {}) });
+  delete p.inFee;
   if (p.hist.length > 20) p.hist.shift();
   p.st = { m: 0, g: 0, a: 0, r: 0, pts: 0, ...(p.ind ? { e: 0 } : {}) };
   p.capsS = 0;
