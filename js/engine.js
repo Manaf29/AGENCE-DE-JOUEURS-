@@ -740,18 +740,50 @@ export function bossInterview(S, cid) {
 }
 
 // ---------- Gestion de l'entreprise ----------
-export function refreshMarket(S, channel = 'free') {
-  const cnt = channel === 'hunter' ? 5 : 9;
+// Rôles qui exigent une licence dans un sport
+export const LICENSED_ROLES = ['agent', 'scout', 'director'];
+export const HUNTER_COST = 5000; // par catégorie de poste recherchée
+export const HUNTER_PER_ROLE = 4;
+// Chasseur de têtes ciblé : 5 000 € par poste choisi, 4 profils par poste, répartis entre les sports choisis
+export function hunterSearch(S, roles, sports) {
+  roles = roles.filter((r) => ROLES[r]);
+  if (!roles.length) return { msg: 'Choisissez au moins un poste.' };
+  const cost = HUNTER_COST * roles.length;
+  if (S.agency.cash < cost) return { msg: 'Trésorerie insuffisante.' };
+  const sps = (sports || []).filter((x) => SPORT_IDS.includes(x));
+  const pool = sps.length ? sps : S.agency.divisions;
+  spend(S, 'Recrutement', cost);
+  const out = [];
+  for (const role of roles) {
+    for (let i = 0; i < HUNTER_PER_ROLE; i++) {
+      const sport = LICENSED_ROLES.includes(role) ? pool[i % pool.length] : null;
+      out.push(makeCandidate(S, role, 'hunter', sport));
+    }
+  }
+  S.market = out.concat(S.market.filter((c) => !out.includes(c))).slice(0, Math.max(14, out.length + 8));
+  return { ok: true, out, cost, msg: `Le chasseur de têtes vous présente ${out.length} profils (${money(cost)}).` };
+}
+function makeCandidate(S, role, channel, sport, intern = false) {
   const repAvg = Math.max(...S.agency.divisions.map((sp) => S.agency.rep[sp] || 0)) + office(S).prestige * 2;
   const baseQ = clamp(6 + repAvg / 12, 6, 15);
+  const q = (channel === 'hunter' ? baseQ + randi(3, 6) : baseQ + randi(-3, 2)) + ORG.candidateBonus(S) - (intern ? 4 : 0);
+  const s = genStaff(S, role, q, { sport: sport || pick(S.agency.divisions.concat(S.agency.divisions, [pick(SPORT_IDS)])), intern });
+  return finishCandidate(S, s, role, channel, intern);
+}
+export function refreshMarket(S, channel = 'free') {
+  const cnt = channel === 'hunter' ? 5 : 9;
   const out = [];
   for (let i = 0; i < cnt; i++) {
     const big = S.agency.office >= 2 || Object.keys(S.staff).length >= 6;
     const role = weightedPick(Object.keys(ROLES), (r) => (r === 'director' ? (big ? 0.6 : 0.15) : r === 'coo' ? (S.agency.office >= 2 ? 0.25 : 0) : r === 'manager' ? (S.agency.branches.length ? 0.4 : 0)
       : ROLES[r].exec ? (big ? 0.25 : 0.08) : r === 'agent' ? 3 : r === 'secretary' ? 1.5 : 2));
     const intern = !ROLES[role].exec && channel !== 'hunter' && chance(0.22);
-    const q = (channel === 'hunter' ? baseQ + randi(3, 6) : baseQ + randi(-3, 2)) + ORG.candidateBonus(S) - (intern ? 4 : 0);
-    const s = genStaff(S, role, q, { sport: pick(S.agency.divisions.concat(S.agency.divisions, [pick(SPORT_IDS)])), intern });
+    out.push(makeCandidate(S, role, channel, null, intern));
+  }
+  if (channel === 'free') { S.market = out; S.marketWeek = S.week; } else S.market = out.concat(S.market).slice(0, 14);
+  return out;
+}
+function finishCandidate(S, s, role, channel, intern) {
     if (channel === 'hunter') { s.sal = Math.round(s.sal * 1.1 / 50) * 50; }
     if (role === 'agent' && !intern) {
       // Agent à la commission : pas de fixe, mais une prime d'arrivée. Certains sont en poste chez un concurrent :
@@ -765,10 +797,7 @@ export function refreshMarket(S, channel = 'free') {
       }
     }
     s.fuzz = channel === 'hunter' ? 1 : 3;
-    out.push(s);
-  }
-  if (channel === 'free') { S.market = out; S.marketWeek = S.week; } else S.market = out.concat(S.market).slice(0, 14);
-  return out;
+    return s;
 }
 
 // Coût d'embauche : prime d'arrivée (+ indemnité au concurrent) pour un agent, un demi-mois de salaire sinon

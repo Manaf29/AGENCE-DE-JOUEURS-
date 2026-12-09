@@ -678,8 +678,8 @@ const VIEWS = {
     let list = S.market;
     if (F.hire !== 'all') list = list.filter((c) => c.role === F.hire);
     return back() + `<div class="card"><b>Canaux de recrutement</b>
-      <div class="small muted" style="margin:4px 0 8px">Petites annonces : gratuit, renouvelé chaque mois. Chasseur de têtes : payant, meilleurs profils. Un entretien (1 PA) révèle les vraies compétences.</div>
-      <div class="btns">${btn('🎯 Chasseur de têtes (15 k€)', 'hunter', '', 'primary')}</div></div>
+      <div class="small muted" style="margin:4px 0 8px">Petites annonces : gratuit, renouvelé chaque mois. Chasseur de têtes : 5 000 € par poste recherché, 4 profils de haut niveau par poste, dans les sports de votre choix. Un entretien (1 PA) révèle les vraies compétences.</div>
+      <div class="btns">${btn('🎯 Chasseur de têtes', 'hunter', '', 'primary')}</div></div>
       <div class="chips">${[['all', 'Tous'], ...Object.entries(ROLES).map(([k, r]) => [k, r.plural])].map(([k, l]) => `<button class="chip ${F.hire === k ? 'on' : ''}" data-act="f" data-a="hire:${k}">${l}</button>`).join('')}</div>
       <div class="list">${list.map((c) => `<div class="item" data-act="cand" data-a="${c.id}"><div class="av">${ROLES[c.role].icon}<span class="fl">${flag(c.nat)}</span></div>
         <div class="t"><b>${esc(c.n)}${c.interviewed ? ' ✔︎' : ''}</b><small>note ${candNote(c)} · ${c.ct?.t === 'stage' ? '<span class="pill info">stage 6 mois</span> ' : ''}${c.from ? `<span class="pill">chez ${esc(c.from)}</span> ` : ''}${ROLES[c.role].name} ${c.level} · ${c.lic.map((l) => SPORTS[l].icon).join('')} · ${c.age} ans · ${c.ct?.t === 'cdd' ? `CDD ${Math.round((c.ct.len || 104) / 52)} ans` : c.ct?.t === 'stage' ? 'stage' : 'CDI'}</small></div>
@@ -1147,6 +1147,7 @@ let negUI = { aid: null, ask: {} };
 let invAmt = 0;
 let divAmt = 0;
 let loanAmt = 0;
+const huntUI = { roles: [], sports: [] };
 const ctUI = { sid: null, type: 'cdd', sal: 0, share: 0 };
 const ctChance = () => { const s = S.staff[ctUI.sid]; const el = document.getElementById('ct-ch'); if (s && el) el.innerHTML = `Chance qu'il accepte : <b>${Math.round(ORG.acceptChance(S, s, ctUI, ctUI.type) * 100)} %</b>`; };
 
@@ -1187,7 +1188,7 @@ const A = {
   push(arg) { const [v, a] = arg.split(':'); push(v, a); },
   back() { nav.stack.pop(); render(); const top = nav.stack[nav.stack.length - 1]; restoreY(top ? top.y : nav.y); },
   closeSheet,
-  f(arg) { const [k, v] = arg.split(':'); F[k] = v === 'true' ? true : v === 'false' ? false : v; render(); },
+  f(arg) { const [k, v] = arg.split(':'); if (k === 'hire') huntUI.init = false; F[k] = v === 'true' ? true : v === 'false' ? false : v; render(); },
   hideTip() { S.tutorial = false; render(); },
 
   // Titre & setup
@@ -1360,9 +1361,35 @@ const A = {
   },
   interview(cid) { toast(E.bossInterview(S, cid)); render(); A.cand(cid); },
   hire(cid) { closeSheet(); toast(E.hireStaff(S, cid)); render(); },
+  // Chasseur de têtes : choix de plusieurs postes et de plusieurs sports
   hunter() {
-    if (S.agency.cash < 15000) return toast('Trésorerie insuffisante.');
-    E.spend(S, 'Recrutement', 15000); E.refreshMarket(S, 'hunter'); toast('Le chasseur de têtes vous présente 5 profils de haut niveau.'); render();
+    if (!huntUI.init) { huntUI.init = true; huntUI.roles = F.hire && F.hire !== 'all' ? [F.hire] : ['agent']; }
+    huntUI.sports = huntUI.sports.filter((x) => SPORT_IDS.includes(x));
+    if (!huntUI.sports.length) huntUI.sports = S.agency.divisions.slice(0, 1);
+    const R = huntUI.roles; const Sp = huntUI.sports;
+    const needLic = R.some((r) => E.LICENSED_ROLES.includes(r));
+    const cost = E.HUNTER_COST * R.length;
+    const split = (n, k) => Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
+    const preview = R.map((r) => {
+      if (!E.LICENSED_ROLES.includes(r)) return `${ROLES[r].icon} ${ROLES[r].plural} : ${E.HUNTER_PER_ROLE} profils`;
+      const parts = split(E.HUNTER_PER_ROLE, Math.min(Sp.length, E.HUNTER_PER_ROLE));
+      return `${ROLES[r].icon} ${ROLES[r].plural} : ${Sp.slice(0, parts.length).map((sp, i) => `${parts[i]} ${SPORTS[sp].icon}`).join(' · ')}`;
+    });
+    sheet(`<h2>🎯 Chasseur de têtes</h2><div class="small muted">${money(E.HUNTER_COST)} par poste recherché, ${E.HUNTER_PER_ROLE} profils de haut niveau par poste. Choisissez un ou plusieurs postes.</div>
+      <div class="small" style="margin-top:10px"><b>Postes</b></div>
+      <div class="chips wrap">${Object.entries(ROLES).map(([k, r]) => `<button class="chip ${R.includes(k) ? 'on' : ''}" data-act="huntRole" data-a="${k}">${r.icon} ${r.plural}</button>`).join('')}</div>
+      ${needLic ? `<div class="small"><b>Sports</b> <span class="muted">(pour les agents, recruteurs et directeurs : les ${E.HUNTER_PER_ROLE} profils sont répartis entre les sports choisis, même prix)</span></div>
+      <div class="chips wrap">${[...S.agency.divisions, ...SPORT_IDS.filter((x) => !S.agency.divisions.includes(x))].map((sp) => `<button class="chip ${Sp.includes(sp) ? 'on' : ''}" data-act="huntSport" data-a="${sp}">${SPORTS[sp].icon} ${SPORTS[sp].name}</button>`).join('')}</div>` : ''}
+      <div class="card small" style="margin-top:8px">${preview.join('<br>')}${needLic && Sp.length > E.HUNTER_PER_ROLE ? `<br><span class="muted">Au-delà de ${E.HUNTER_PER_ROLE} sports, seuls les ${E.HUNTER_PER_ROLE} premiers sont couverts.</span>` : ''}</div>
+      <div class="btns">${btn(`Lancer la recherche · ${money(cost)}`, 'doHunt', '', 'primary', !R.length || S.agency.cash < cost)}${btn('Annuler', 'closeSheet', '', 'ghost')}</div>`);
+  },
+  huntRole(r) { huntUI.roles = huntUI.roles.includes(r) ? huntUI.roles.filter((x) => x !== r) : [...huntUI.roles, r]; A.hunter(); },
+  huntSport(sp) { const n = huntUI.sports.includes(sp) ? huntUI.sports.filter((x) => x !== sp) : [...huntUI.sports, sp]; huntUI.sports = n.length ? n : [sp]; A.hunter(); },
+  doHunt() {
+    const r = E.hunterSearch(S, huntUI.roles, huntUI.sports);
+    if (!r.ok) return toast(r.msg);
+    closeSheet(); F.hire = huntUI.roles.length === 1 ? huntUI.roles[0] : 'all'; huntUI.init = false;
+    save(); toast(r.msg); render();
   },
   askFire(sid) { const s = S.staff[sid]; confirmSheet(s.ct?.t === 'stage' ? 'Arrêter le stage ?' : 'Licencier ?', s.ct?.t === 'stage' ? 'Pas d\'indemnité pour un stage.' : `Indemnités : ${money(ORG.severance(S, s))} (${s.ct?.t === 'cdd' ? 'reste du CDD, plafonné à 6 mois' : ROLES[s.role].exec ? '6 mois pour un cadre dirigeant' : '3 mois de salaire'}). Le reste du staff sera un peu inquiet.`, 'doFire', sid, s.ct?.t === 'stage' ? 'Arrêter' : 'Licencier', 'danger'); },
   doFire(sid) { closeSheet(); toast(E.fireStaff(S, sid)); nav.stack.pop(); render(); },
@@ -1419,7 +1446,7 @@ const A = {
       ${sec('Promotion interne')}<div class="list">${cands.map(({ s, sk, why }) => `<div class="item" data-act="${why ? 'push' : 'doAssign'}" data-a="${why ? `staffd:${s.id}` : `${s.id}|${post}`}"><div class="av">${ROLES[s.role].icon}</div><div class="t"><b>${esc(s.n)}</b><small class="wrap">${s.post ? esc(ORG.postLabel(s.post)) : ROLES[s.role].name} · ${why ? `<span class="neg">${esc(why)}</span>` : `compétence pour le poste ${sk.toFixed(1)}/20`}</small></div><div class="r">${why ? '<small>fiche ›</small>' : '<b>Nommer</b>'}</div></div>`).join('') || '<div class="empty">Personne en interne.</div>'}</div>
       <div class="btns">${btn(`📣 Recruter un ${ROLES[P.role].name.toLowerCase()}`, 'hireRole', P.role, 'primary')}${btn('Annuler', 'closeSheet', '', 'ghost')}</div>`);
   },
-  hireRole(role) { closeSheet(); F.hire = role; if (!S.market.some((c) => c.role === role)) { const c = E.refreshMarket(S, 'free'); if (!c.some((x) => x.role === role)) toast('Aucun candidat pour ce poste ce mois-ci : essayez le chasseur de têtes ou la promotion interne.'); } push('hire'); },
+  hireRole(role) { closeSheet(); F.hire = role; huntUI.init = false; if (!S.market.some((c) => c.role === role)) { const c = E.refreshMarket(S, 'free'); if (!c.some((x) => x.role === role)) toast('Aucun candidat pour ce poste ce mois-ci : essayez le chasseur de têtes ou la promotion interne.'); } push('hire'); },
   doAssign(arg) { closeSheet(); const [sid, post] = arg.split('|'); toast(ORG.assign(S, sid, post)); save(); render(); },
   askUnassign(sid) { confirmSheet('Retirer du poste ?', 'La personne reste dans l\'agence, sans affectation, et sera déçue.', 'doUnassign', sid, 'Retirer', 'danger'); },
   doUnassign(sid) { closeSheet(); toast(ORG.unassign(S, sid)); save(); render(); },
