@@ -1319,12 +1319,24 @@ const A = {
   },
   setAgent(arg) { const [pid, sid] = arg.split('|'); const p = S.players[pid]; if (p.mand.agent !== sid) { p.mand.agent = sid; p.sat = clamp(p.sat - 2, 0, 100); } closeSheet(); toast('Agent référent modifié.'); render(); },
   scoutReq(pid) {
-    const sc = E.staffList(S, 'scout').filter((s) => s.lic.includes(S.players[pid].sp));
-    const scout = sc.sort((a, b) => b.a.det - a.a.det)[0] || E.staffList(S, 'scout')[0];
-    if (!scout) return toast('Aucun recruteur.');
+    const p = S.players[pid];
+    const list = E.staffList(S, 'scout').sort((a, b) => b.lic.includes(p.sp) - a.lic.includes(p.sp) || b.a.det - a.a.det);
+    if (!list.length) return toast('Aucun recruteur.');
+    sheet(`<h2>🔭 Superviser ${esc(p.n)}</h2><div class="small muted" style="margin-bottom:8px">Choisissez le recruteur à envoyer. Plus son sens du détail est élevé, plus le rapport sera précis (fourchette de niveau et de potentiel plus serrée).</div><div class="list">${list.map((s) => {
+      const lic = s.lic.includes(p.sp);
+      const busy = (S.scoutRequests || []).filter((r) => r.scout === s.id).length;
+      const width = Math.max(0, Math.round((22 - s.a.det - (AN.skill(S) / 3)) / 2));
+      return `<div class="item" data-act="doScoutReq" data-a="${pid}|${s.id}"><div class="av">🔭<span class="fl">${flag(s.nat)}</span></div><div class="t"><b>${esc(s.n)}</b><small>note ${staffSkill(s).toFixed(1)} · détail ${s.a.det}/20 · ${lic ? `licence ${SPORTS[p.sp].icon}` : '<span class="neg">pas de licence dans ce sport</span>'}${busy ? ` · ${busy} mission(s) en cours` : ''}${s.training ? ' · en formation' : ''}</small></div><div class="r"><b>±${Math.ceil(width / 2)}</b><small>${lic ? '1 semaine' : '2 semaines'}</small></div></div>`;
+    }).join('')}</div><div class="small muted">« ±N » : marge d'erreur attendue sur le niveau. Un recruteur sans licence dans ce sport met deux semaines.</div><div class="btns">${btn('Annuler', 'closeSheet', '', 'ghost')}</div>`);
+  },
+  doScoutReq(arg) {
+    const [pid, sid] = arg.split('|'); const scout = S.staff[sid]; const p = S.players[pid];
+    if (!scout || !p) return closeSheet();
+    const lic = scout.lic.includes(p.sp);
     S.scoutRequests = S.scoutRequests || [];
-    S.scoutRequests.push({ pid, scout: scout.id, weeks: sc.length ? 1 : 2 });
-    toast(`${scout.n} ira le superviser. Rapport ${sc.length ? 'la semaine prochaine' : 'dans 2 semaines (pas de licence dans ce sport)'}.`); render();
+    S.scoutRequests.push({ pid, scout: scout.id, weeks: lic ? 1 : 2 });
+    closeSheet(); save();
+    toast(`${scout.n} ira le superviser. Rapport ${lic ? 'la semaine prochaine' : 'dans 2 semaines (pas de licence dans ce sport)'}.`); render();
   },
   pitchPick(pid) {
     const p = S.players[pid];
